@@ -382,3 +382,146 @@ test.describe('gapless next track', () => {
     expect(await page.evaluate(() => document.getElementById('audio').src)).toContain(await page.evaluate(() => selectedAlbum.tracks[2].file));
   });
 });
+
+// Phones: tapping an album opens its drawer while another one plays, so the album on screen (`selectedAlbum`) is not
+// the one playing. The next track must come from the playing album, never jump to the first track of the one on
+// screen (it did: indexOf(currentTrack) was -1 there, and every track counts as "after -1").
+test.describe('next track on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  const tocarConstrucao = async page => {
+    await gotoWithFixture(page);
+    await card(page, 'Construção').locator('.album-item-title').click();
+    await page.locator('#drawer-track-list .track-item').first().click();
+    await expect.poll(() => page.evaluate(() => !document.getElementById('audio').paused)).toBe(true);
+    await page.evaluate(() => closeMobileDrawer());
+  };
+  const estado = page => page.evaluate(() => {
+    const a = document.getElementById('audio');
+    return { faixa: currentTrack.title, src: decodeURIComponent(a.src.split('/').pop()), tocando: !a.paused, ids: document.querySelectorAll('#audio').length };
+  });
+
+  test('with another album open, ended plays the next track of the playing album', async ({ page }) => {
+    await tocarConstrucao(page);
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    expect(await page.evaluate(() => selectedAlbum.tracks[0].title)).toBe('Tudo que Você Podia Ser');
+    // the spare preloads the playing album's next track, not the open album's first
+    await page.evaluate(() => aquecerProxima({ paused: false, duration: 100, currentTime: 60 }));
+    expect(decodeURIComponent(await page.evaluate(() => audioReserva.src))).toContain('02 Deus lhe Pague.mp3');
+    await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+    await expect.poll(() => estado(page)).toEqual({ faixa: 'Deus lhe Pague', src: '02 Deus lhe Pague.mp3', tocando: true, ids: 1 });
+    await expect(page.locator('#player-title')).toContainText('Deus lhe Pague');
+    // previous, near the start of the track, goes back within the playing album too
+    await page.evaluate(() => { document.getElementById('audio').currentTime = 0; playPrevious(); });
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Construção', src: '01 Construção.mp3' });
+  });
+
+  test('the lock-screen "next" button with another album open stays in the playing album', async ({ page }) => {
+    await tocarConstrucao(page);
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    await page.evaluate(() => playNext());
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Deus lhe Pague', src: '02 Deus lhe Pague.mp3' });
+  });
+
+  test('three tracks in a row swap cleanly: one #audio, the UI follows each track', async ({ page }) => {
+    await tocarConstrucao(page);
+    for (const [arquivo, titulo] of [['02 Deus lhe Pague.mp3', 'Deus lhe Pague'], ['03 Samba de Orly.mp3', 'Samba de Orly']]) {
+      await page.evaluate(() => aquecerProxima({ paused: false, duration: 100, currentTime: 60 }));
+      await expect.poll(() => page.evaluate(() => audioReserva.readyState)).toBeGreaterThanOrEqual(1);
+      await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+      await expect.poll(() => estado(page)).toEqual({ faixa: titulo, src: arquivo, tocando: true, ids: 1 });
+      await expect(page.locator('#player-title')).toContainText(titulo);
+      expect(await page.evaluate(() => audioReserva.paused && !audioReserva.getAttribute('src'))).toBe(true);
+    }
+  });
+
+  test('the album on screen stays put while the playing one advances, and the address keeps naming it', async ({ page }) => {
+    await tocarConstrucao(page);
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    await page.evaluate(() => closeMobileDrawer());
+    const antes = await page.evaluate(() => location.pathname + location.search + location.hash);
+    await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Deus lhe Pague' });
+    expect(await page.evaluate(() => selectedAlbum.tracks[0].title)).toBe('Tudo que Você Podia Ser');
+    // a #t2 here would be "Cais" of Clube da Esquina, not what is playing
+    expect(await page.evaluate(() => location.pathname + location.search + location.hash)).toBe(antes);
+    // back on the playing album, the address names the track again
+    await card(page, 'Construção').locator('.album-item-title').click();
+    await page.evaluate(() => { closeMobileDrawer(); document.getElementById('audio').dispatchEvent(new Event('ended')); });
+    await expect.poll(() => page.evaluate(() => /[#&?]t=?3\b/.test(location.hash + location.search))).toBe(true);
+  });
+
+  test('repeat all wraps to the playing album\'s first track, not the open one\'s', async ({ page }) => {
+    await tocarConstrucao(page);
+    await page.evaluate(() => { repeatMode = 'all'; playTrack(selectedAlbum.tracks[2]); });
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    expect(await page.evaluate(() => proximaPrevista()?.title)).toBe('Construção');
+    await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Construção', src: '01 Construção.mp3' });
+  });
+
+  test('shuffle: "previous" after browsing returns to the album and track that played', async ({ page }) => {
+    await tocarConstrucao(page);
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    await page.evaluate(() => { shuffleOn = true; _shufflePronto = null; playNext(); });
+    await page.evaluate(() => { document.getElementById('audio').currentTime = 0; playPrevious(); });
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Construção', src: '01 Construção.mp3' });
+  });
+
+  test('the lock screen shows the track that is really playing after each change', async ({ page }) => {
+    await tocarConstrucao(page);
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    await page.evaluate(() => aquecerProxima({ paused: false, duration: 100, currentTime: 60 }));
+    await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+    await expect.poll(() => page.evaluate(() => navigator.mediaSession?.metadata?.title ?? 'sem mediaSession'))
+      .toMatch(/Deus lhe Pague|sem mediaSession/);
+  });
+
+  // Screen locked / app in the background: iOS refuses play() on an element the listener never started, and the old
+  // one has been paused and emptied by then, so a swap there left the album silent. Hidden, the next track loads in
+  // the element that was playing, synchronously inside 'ended', the way the player worked before it had two.
+  test('with the page hidden, the next track plays in the same element (no swap)', async ({ page }) => {
+    await page.addInitScript(() => {
+      let oculta = false;
+      Object.defineProperty(document, 'hidden', { get: () => oculta, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { get: () => oculta ? 'hidden' : 'visible', configurable: true });
+      window.__ocultar = v => { oculta = v; };
+      // like iOS with the screen locked: only an element the user already started may play, and one paused by
+      // script while hidden has lost the audio session (a track that just ended was not paused by script)
+      const play = HTMLMediaElement.prototype.play, pause = HTMLMediaElement.prototype.pause;
+      const liberados = new WeakSet(), parados = new WeakSet();
+      HTMLMediaElement.prototype.play = function () {
+        if (oculta && (!liberados.has(this) || parados.has(this))) return Promise.reject(new DOMException('locked', 'NotAllowedError'));
+        liberados.add(this);
+        return play.call(this);
+      };
+      HTMLMediaElement.prototype.pause = function () {
+        if (oculta && !this.paused) parados.add(this);
+        return pause.call(this);
+      };
+    });
+    await tocarConstrucao(page);
+    await page.evaluate(() => aquecerProxima({ paused: false, duration: 100, currentTime: 60 }));
+    await expect.poll(() => page.evaluate(() => audioReserva.readyState)).toBeGreaterThanOrEqual(1);
+    await page.evaluate(() => { window.__velho = document.getElementById('audio'); __ocultar(true); __velho.dispatchEvent(new Event('ended')); });
+    await expect.poll(() => estado(page)).toEqual({ faixa: 'Deus lhe Pague', src: '02 Deus lhe Pague.mp3', tocando: true, ids: 1 });
+    expect(await page.evaluate(() => document.getElementById('audio') === __velho)).toBe(true);
+    expect(await page.evaluate(() => audioReserva.getAttribute('src'))).toBeNull();
+  });
+  test('back on screen after a hidden change, the next change is gapless again', async ({ page }) => {
+    await page.addInitScript(() => {
+      let oculta = false;
+      Object.defineProperty(document, 'hidden', { get: () => oculta, configurable: true });
+      window.__ocultar = v => { oculta = v; };
+    });
+    await tocarConstrucao(page);
+    await page.evaluate(() => { __ocultar(true); document.getElementById('audio').dispatchEvent(new Event('ended')); });
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Deus lhe Pague', tocando: true });
+    await page.evaluate(() => { __ocultar(false); aquecerProxima({ paused: false, duration: 100, currentTime: 60 }); });
+    await expect.poll(() => page.evaluate(() => audioReserva.readyState)).toBeGreaterThanOrEqual(1);
+    await page.evaluate(() => { window.__velho = document.getElementById('audio'); __velho.dispatchEvent(new Event('ended')); });
+    await expect.poll(() => estado(page)).toEqual({ faixa: 'Samba de Orly', src: '03 Samba de Orly.mp3', tocando: true, ids: 1 });
+    expect(await page.evaluate(() => document.getElementById('audio') !== __velho)).toBe(true);
+  });
+});
+

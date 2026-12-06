@@ -91,7 +91,10 @@ function playTrack(track) {
   currentTrack = track;
   updateNowPlaying();
   const newSrc = `${BASE_URL}/${track.file}`;
-  if (audioReserva && audioReserva.src === newSrc && !audioReserva.error && audio.src !== newSrc) {
+  // Only while the page is visible. Hidden (screen locked, app in the background), iOS refuses play() on an element the
+  // listener never started, and by then the old one is paused and emptied, so the album went silent. There the track
+  // loads in the element that was playing, synchronously inside 'ended'; the spare already warmed the S3 object.
+  if (!document.hidden && audioReserva && audioReserva.src === newSrc && !audioReserva.error && audio.src !== newSrc) {
     resetProgressUI(track);
     const velho = trocarAudio(), novo = audio;
     _playRequested = true;
@@ -122,7 +125,8 @@ function playTrack(track) {
   (_btnPlay ??= document.getElementById('btn-play'))?.classList.add('playing');
   renderTrackList();
   syncDrawerPlayingState();
-  updateTrackInUrl(track.num);
+  // with another album on screen the address names that album: a #tN of the playing one would point elsewhere
+  if (selectedAlbum?.tracks.includes(track)) updateTrackInUrl(track.num);
 }
 
 function renderMobileDrawer(album) {
@@ -311,6 +315,12 @@ function pickShuffleTrack(pool) {
 // reads are fast, so the stall happens while the current track still plays. 45 s also keeps a listener who skips
 // around from downloading anything extra.
 const AQUECER_S = 45;
+// The album the current track belongs to. Not always `selectedAlbum`: on a phone, tapping another album opens its
+// drawer while the music goes on, and "next" then jumped to the first track of the album on screen (indexOf = -1).
+function albumTocando() {
+  if (!currentTrack || selectedAlbum?.tracks.includes(currentTrack)) return selectedAlbum;
+  return albums.find(a => a.tracks.includes(currentTrack)) ?? selectedAlbum;
+}
 let _shufflePronto = null;   // [album, track] drawn ahead in shuffle, played by playNext() if still valid
 let _aquecida = null;
 function proximaPrevista() {
@@ -320,12 +330,13 @@ function proximaPrevista() {
     _shufflePronto ??= pickShuffleTrack(inQueue ? savedQueue : filteredAlbums);
     return _shufflePronto?.[1] ?? null;
   }
-  if (!selectedAlbum) return null;
-  const tracks = selectedAlbum.tracks;
+  const tocando = albumTocando();
+  if (!tocando) return null;
+  const tracks = tocando.tracks;
   const next = tracks.find((t, i) => i > tracks.indexOf(currentTrack) && trackPlayable(t));
   if (next) return next;
   if (inQueue) {
-    const album = savedQueue.slice(savedQueue.indexOf(selectedAlbum) + 1).find(a => a.tracks.some(trackPlayable));
+    const album = savedQueue.slice(savedQueue.indexOf(tocando) + 1).find(a => a.tracks.some(trackPlayable));
     return album?.tracks.find(trackPlayable) ?? null;
   }
   return repeatMode === 'all' ? tracks.find(trackPlayable) ?? null : null;
@@ -352,7 +363,7 @@ function playNext() {
       ? pronto : pickShuffleTrack(pool);
     if (!pick) return;
     if (currentTrack) {
-      const from = selectedAlbum?.tracks.includes(currentTrack) ? selectedAlbum : albums.find(a => a.tracks.includes(currentTrack));
+      const from = albumTocando();
       if (from) shuffleHistory.push([from, currentTrack]);
       if (shuffleHistory.length > 200) shuffleHistory.shift();
     }
@@ -360,14 +371,16 @@ function playNext() {
     playTrack(pick[1]);
     return;
   }
-  if (!selectedAlbum || !currentTrack) return;
-  const tracks = selectedAlbum.tracks;
+  const tocando = albumTocando();
+  if (!tocando || !currentTrack) return;
+  // within the playing album the album on screen stays where the listener left it
+  const tracks = tocando.tracks;
   const idx = tracks.indexOf(currentTrack);
   const next = tracks.find((t, i) => i > idx && trackPlayable(t));
   if (next) {
     playTrack(next);
   } else if (inQueue) {
-    let i = savedQueue.indexOf(selectedAlbum) + 1;
+    let i = savedQueue.indexOf(tocando) + 1;
     if (i >= savedQueue.length) {
       if (repeatMode !== 'all') { setSavedQueue(null); return; }   // fim da fila
       i = 0;
@@ -383,7 +396,8 @@ function playNext() {
 }
 
 function playPrevious() {
-  if (!selectedAlbum || !currentTrack) return;
+  const tocando = albumTocando();
+  if (!tocando || !currentTrack) return;
   // Match standard player convention: restart the current track if meaningfully
   // into it, only step back to the prior track when near the start.
   const audio = document.getElementById('audio');
@@ -397,9 +411,9 @@ function playPrevious() {
     playTrack(track);
     return;
   }
-  const idx = selectedAlbum.tracks.indexOf(currentTrack);
+  const idx = tocando.tracks.indexOf(currentTrack);
   let prev = null;
-  for (let i = idx - 1; i >= 0; i--) if (trackPlayable(selectedAlbum.tracks[i])) { prev = selectedAlbum.tracks[i]; break; }
+  for (let i = idx - 1; i >= 0; i--) if (trackPlayable(tocando.tracks[i])) { prev = tocando.tracks[i]; break; }
   if (prev) playTrack(prev);
   else if (audio) audio.currentTime = 0;
 }
