@@ -1,3 +1,10 @@
+// No pinch zoom (owner's call, 2026-12-06): iOS Safari ignores user-scalable=no, so cancel its gesture events.
+(function bloquearZoom() {
+  const parar = e => e.preventDefault();
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, parar, { passive: false });
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+})();
+
 const HEARTBEAT_URL = 'https://cdn.tocador.cc/radio-heartbeat';
 // navigator.webdriver catches automation frameworks (Puppeteer/Playwright/Selenium
 // defaults) directly; those account for most of the "not playable" noise here —

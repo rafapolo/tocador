@@ -79,9 +79,10 @@ html {
 }
 
 body {
-  /* Pinch-zoom stays enabled (WCAG 1.4.4); this only stops double-tap-to-zoom
-     from delaying taps on controls. */
-  touch-action: manipulation;
+  /* No pinch or double-tap zoom: the player is an app screen (owner's call, 2026-12-06, over the earlier
+     WCAG 1.4.4 choice). pan-x pan-y leaves scrolling and drops both zooms; iOS Safari ignores it and
+     user-scalable=no, so js/ui.js also cancels its gesture events (bloquearZoom). */
+  touch-action: pan-x pan-y;
   background-color: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-body);

@@ -21,6 +21,14 @@ let db;
 let dbUrl = null;
 let albums = [];
 let filteredAlbums = [];
+// No pinch zoom (owner's call, 2026-12-06): iOS Safari ignores user-scalable=no and touch-action for pinch, so its
+// own gesture events are cancelled, and a two-finger touchmove too (scale ≠ 1).
+(function bloquearZoom() {
+  const parar = e => e.preventDefault();
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, parar, { passive: false });
+  document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+})();
+
 let selectedAlbum = null;
 let currentTrack = null;
 let activeDecade = null;

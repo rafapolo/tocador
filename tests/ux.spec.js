@@ -525,3 +525,43 @@ test.describe('next track on a phone', () => {
   });
 });
 
+// The owner asked for no pinch zoom on phones (2026-12-06): the viewport forbids it, CSS drops pinch/double-tap from
+// touch-action, and iOS's own gesture events (which ignore both) are cancelled.
+test.describe('no pinch zoom', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  for (const pagina of ['/', '/radio.html']) {
+    test(`blocked on ${pagina}`, async ({ page }) => {
+      if (pagina === '/') await gotoWithFixture(page);
+      else {
+        const { fixtureGz } = require('./helpers');
+        await page.route(/(uqt|homi)-albums\.json\.gz/, route => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/gzip' }, body: fixtureGz }));
+        await page.route('**/*.mp3', route => route.fulfill({ status: 200, body: Buffer.alloc(0) }));
+        await page.route('**/capa-min.jpg', route => route.fulfill({ status: 404 }));
+        await page.route(/cdn\.tocador\.cc/, route => route.fulfill({ status: 204 }));
+        await page.goto(pagina);
+      }
+      const r = await page.evaluate(() => {
+        const cancelado = tipo => { const e = new Event(tipo, { cancelable: true, bubbles: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+        return {
+          viewport: document.querySelector('meta[name=viewport]').content,
+          touch: getComputedStyle(document.body).touchAction,
+          gestos: ['gesturestart', 'gesturechange'].map(cancelado),
+        };
+      });
+      expect(r.viewport).toMatch(/user-scalable=no/);
+      expect(r.viewport).toMatch(/maximum-scale=1/);
+      expect(r.touch).toBe('pan-x pan-y');
+      expect(r.gestos).toEqual([true, true]);
+      // a two-finger move is cancelled, one finger (scrolling) is not
+      if (await page.evaluate(() => typeof TouchEvent !== 'undefined' && typeof Touch !== 'undefined')) {
+        const res = await page.evaluate(() => { try { return [2, 1].map(n => {
+          const toques = Array.from({ length: n }, (_, i) => new Touch({ identifier: i, target: document.body, clientX: 100 + i * 50, clientY: 300 }));
+          const e = new TouchEvent('touchmove', { touches: toques, cancelable: true, bubbles: true });
+          document.body.dispatchEvent(e);
+          return e.defaultPrevented;
+        }); } catch (_) { return null; } });   // WebKit has no Touch constructor
+        if (res) expect(res).toEqual([true, false]);
+      }
+    });
+  }
+});
