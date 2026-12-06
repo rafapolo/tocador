@@ -20,7 +20,8 @@ async function open(page, url) {
   await page.waitForSelector('.album-item');
 }
 
-const scan = page => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+// meta-viewport is off on purpose: the owner chose to block pinch zoom on phones (2026-12-06), see A11Y3.
+const scan = page => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).disableRules(['meta-viewport']).analyze();
 
 test('A11Y1: album grid has no axe violations', async ({ page }) => {
   await open(page, '/?acervo=uqt');
@@ -64,10 +65,12 @@ test('A11Y7: the mobile layout (drawer + browse toggle) has no axe violations', 
   expect(violations.map(v => `${v.id}: ${v.nodes.length} nodes`)).toEqual([]);
 });
 
-test('A11Y3: pinch-zoom is not disabled by the viewport meta', async ({ page }) => {
+// Was "pinch-zoom is not disabled" (WCAG 1.4.4) until the owner asked to block it on 2026-12-06: the player is an
+// app screen. The rest of the blocking (touch-action, iOS gesture events) is in "no pinch zoom" in tests/ux.spec.js.
+test('A11Y3: pinch-zoom is disabled by the viewport meta (owner\'s call)', async ({ page }) => {
   await open(page, '/?acervo=uqt');
   const content = await page.locator('meta[name=viewport]').getAttribute('content');
-  expect(content).not.toMatch(/user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0)?\b/);
+  expect(content).toMatch(/user-scalable\s*=\s*(no|0)|maximum-scale\s*=\s*1(\.0)?\b/);
 });
 
 test('A11Y4: grid DOM order matches visual order after scrolling down and back up', async ({ page }) => {
