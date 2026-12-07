@@ -94,10 +94,7 @@ self.addEventListener('fetch', e => {
 
   // ?album=/?q=/?acervo= variants are all the same SPA shell — key by pathname
   // so one cached copy serves every deep link.
-  // Perf opt 8: pages now use stale-while-revalidate too — instant from cache, revalidate in background.
-  // Safe because: (1) CACHE changes per commit so a deploy installs fresh, (2) scripts are stamped
-  // ?v=<sha> so a stale page gets its own matching scripts until activate clears the old cache.
-  if (request.mode === 'navigate') { e.respondWith(staleWhileRevalidate(url.pathname, request, url.pathname)); return; }
+  if (request.mode === 'navigate') { e.respondWith(networkFirst(url.pathname, request)); return; }
 
   // deploy.yml stamps ?v=<sha> on scripts and styles: that is part of the file's
   // identity, or a page would get whatever build of the file was cached last. The

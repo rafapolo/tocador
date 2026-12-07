@@ -71,4 +71,25 @@ function keepNewTabsLocal(context) {
   return context.route(u => !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(u.href), r => r.abort());
 }
 
-module.exports = { fixtureGz, fixtureMp3, rangedMp3, gotoWithFixture, keepNewTabsLocal };
+
+// Touch seek (tests/ux.spec.js, tests/radio.spec.js): instrumenta o <audio> que toca e dispara toques na barra.
+const touchSeek = {
+  armar: (page, duracao) => page.evaluate(d => {
+    const a = audio; // the `let audio` of ui.js / radio.js: the element that plays
+    window.__seeks = [];
+    let t = 0;
+    Object.defineProperty(a, 'duration', { configurable: true, get: () => d });
+    Object.defineProperty(a, 'currentTime', { configurable: true, get: () => t, set: v => { t = v; window.__seeks.push(v); } });
+  }, duracao),
+  tocar: (page, sel, tipo, frac) => page.evaluate(([sel, tipo, frac]) => {
+    const bar = document.querySelector(sel);
+    const r = bar.getBoundingClientRect();
+    const x = r.left + r.width * frac, y = r.top + r.height / 2;
+    const toque = new Touch({ identifier: 1, target: bar, clientX: x, clientY: y });
+    const fim = tipo === 'touchend' || tipo === 'touchcancel';
+    bar.dispatchEvent(new TouchEvent(tipo, { bubbles: true, cancelable: true, touches: fim ? [] : [toque], changedTouches: [toque] }));
+  }, [sel, tipo, frac]),
+  seeks: page => page.evaluate(() => window.__seeks),
+};
+
+module.exports = { fixtureGz, fixtureMp3, rangedMp3, gotoWithFixture, keepNewTabsLocal, touchSeek };

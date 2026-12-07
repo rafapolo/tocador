@@ -1225,16 +1225,12 @@ a.album-genero:hover { color: var(--color-text); border-color: var(--color-accen
   border-radius: 2px;
   width: 0%;
   transition: width 0.1s linear;
+  position: relative;
 }
-/* Perf opt 7: preview indicator while touch-dragging */
-.progress-bar.previewing::before {
-  content: '';
-  position: absolute; top: 0; bottom: 0; left: 0;
-  width: calc(var(--preview-pct, 0) * 100%);
-  background: var(--color-accent);
-  opacity: 0.5;
-  border-radius: 2px;
-  pointer-events: none;
+/* Touch drag (js/ui.js previewSeek): the fill follows the finger; the seek happens on touchend. */
+.progress-bar.previewing .progress-fill {
+  width: calc(var(--preview-pct, 0) * 100%) !important;
+  transition: none;
 }
 
 .progress-fill::after {

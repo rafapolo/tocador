@@ -453,8 +453,9 @@ function seekFromClient(clientX) {
   const r = progressEl.getBoundingClientRect();
   audio.currentTime = Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * audio.duration;
 }
+// A touch drag moves the fill under the finger and seeks once, on touchend (one Range request, not one per move).
 function previewSeek(clientX) {
-  if (!audio.duration) return 0;
+  if (!audio.duration) return null;
   const r = progressEl.getBoundingClientRect();
   const pct = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
   progressEl.style.setProperty('--preview-pct', pct);

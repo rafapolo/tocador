@@ -1455,13 +1455,12 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     audio.currentTime = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * audio.duration;
   }
 
-  // Perf opt 7: touch-seek shows preview during drag but only commits on touchend.
-  // Before: every touchmove fired a Range request (expensive on mobile).
-  // After: visual feedback via CSS, single seek on release.
+  // A touch drag moves the fill under the finger and seeks once, on touchend: seeking on every touchmove
+  // fired one Range request per move on phones. null = nothing to seek to (no duration yet).
   function previewSeek(clientX, barEl) {
-    if (!isFinite(audio.duration) || audio.duration <= 0) return 0;
+    if (!isFinite(audio.duration) || audio.duration <= 0) return null;
     const rect = barEl.getBoundingClientRect();
-    if (!rect.width) return 0;
+    if (!rect.width) return null;
     const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     barEl.style.setProperty('--preview-pct', pct);
     barEl.classList.add('previewing');
@@ -1662,20 +1661,6 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
         break;
     }
   });
-
-  // Perf opt 6: prefetch features file during idle so Pegada opens instantly.
-  // The SW caches it, so the first open doesn't wait for a ~1 MB download.
-  if ('requestIdleCallback' in window) {
-    requestIdleCallback(() => {
-      const key = activeAcervoKey;
-      const url = db?.meta?.features_url || (key && `${APP_ROOT}data/${key}-features.json.gz`);
-      if (url) {
-        const link = document.createElement('link');
-        link.rel = 'prefetch'; link.as = 'fetch'; link.href = url;
-        document.head.appendChild(link);
-      }
-    }, { timeout: 3000 });
-  }
 });
 
 // ── Service Worker (PWA) ──────────────────────────────────────────────────

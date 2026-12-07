@@ -1,6 +1,6 @@
 // UX features from tasks/done/ux-improvements.md. Fixture: tests/fixtures/albums.json.gz (via helpers).
 const { test, expect } = require('@playwright/test');
-const { gotoWithFixture } = require('./helpers');
+const { gotoWithFixture, touchSeek } = require('./helpers');
 
 // page.route() doesn't see requests from a page the service worker controls (the error
 // classifier's HEAD would reach the live CDN).
@@ -651,4 +651,55 @@ test.describe('no pinch zoom', () => {
       }
     });
   }
+});
+
+// Arrastar o dedo na barra seekava a cada touchmove (um Range request por movimento no celular). Agora o preenchimento
+// segue o dedo e o seek acontece uma vez, no touchend (6ce3ef3; o mesmo commit tirou o position: relative do
+// .progress-fill, e a bolinha foi parar no fim da barra, e um toque antes da duração seekava para 0:00).
+
+test.describe('touch seek on the progress bar', () => {
+  test.beforeEach(async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'desktop WebKit has no Touch constructor');
+    await gotoWithFixture(page);
+    await card(page, 'Construção').locator('.album-item-title').click();
+  });
+  const BAR = '#main-progress-bar';
+
+  test('the fill follows the finger and the seek happens once, on touchend', async ({ page }) => {
+    await touchSeek.armar(page, 200);
+    await touchSeek.tocar(page, BAR, 'touchstart', 0.2);
+    await touchSeek.tocar(page, BAR, 'touchmove', 0.5);
+    await touchSeek.tocar(page, BAR, 'touchmove', 0.8);
+    expect(await touchSeek.seeks(page)).toEqual([]);
+    const largura = () => page.evaluate(sel => {
+      const bar = document.querySelector(sel);
+      return document.querySelector(`${sel} .progress-fill`).getBoundingClientRect().width / bar.getBoundingClientRect().width;
+    }, BAR);
+    expect(await largura()).toBeCloseTo(0.8, 1);
+    await touchSeek.tocar(page, BAR, 'touchend', 0.8);
+    const seeks = await touchSeek.seeks(page);
+    expect(seeks).toHaveLength(1);
+    expect(seeks[0]).toBeCloseTo(160, 0);
+    await expect(page.locator(BAR)).not.toHaveClass(/previewing/);
+  });
+
+  test('a cancelled touch seeks nowhere', async ({ page }) => {
+    await touchSeek.armar(page, 200);
+    await touchSeek.tocar(page, BAR, 'touchstart', 0.3);
+    await touchSeek.tocar(page, BAR, 'touchmove', 0.6);
+    await touchSeek.tocar(page, BAR, 'touchcancel', 0.6);
+    expect(await touchSeek.seeks(page)).toEqual([]);
+    await expect(page.locator(BAR)).not.toHaveClass(/previewing/);
+  });
+
+  test('a tap before the duration is known does not jump to 0:00', async ({ page }) => {
+    await touchSeek.armar(page, NaN);
+    await touchSeek.tocar(page, BAR, 'touchstart', 0.7);
+    await touchSeek.tocar(page, BAR, 'touchend', 0.7);
+    expect(await touchSeek.seeks(page)).toEqual([]);
+  });
+
+  test('the thumb rides the end of the fill, not the end of the bar', async ({ page }) => {
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById('progress-fill')).position)).toBe('relative');
+  });
 });

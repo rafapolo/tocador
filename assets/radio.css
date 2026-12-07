@@ -148,6 +148,8 @@
       opacity: .65;
       pointer-events: none;
     }
+    /* Touch drag (js/radio.js previewSeek): the fill follows the finger; the seek happens on touchend. */
+    .progress.previewing .progress-fill { width: calc(var(--preview-pct, 0) * 100%) !important; transition: none; }
 
     /* ── Controls ──────────────────────────────────────── */
     .controls {

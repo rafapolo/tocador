@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
+const { touchSeek } = require('./helpers');
 
 const fixtureGz = fs.readFileSync(path.join(__dirname, 'fixtures', 'albums.json.gz'));
 
@@ -358,4 +359,26 @@ test('R22: the next track is preloaded and plays from the spare element on ended
   await expect.poll(() => page.evaluate(() => !audio.paused && audio.currentTime > 0.1), { timeout: 5000 }).toBe(true);
   // the old element is silent, and holds nothing but the following track (this one is under PROXIMA_S too)
   expect(await page.evaluate(() => reserva.paused && (!reserva.getAttribute('src') || reserva.src === proxima?.src))).toBe(true);
+});
+
+// Arrastar o dedo na barra da rádio: um seek só, no touchend (antes, um Range request por touchmove).
+test('R23: touch drag on the progress bar seeks once, on release', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'desktop WebKit has no Touch constructor');
+  await gotoRadio(page);
+  await touchSeek.armar(page, 300);
+  await touchSeek.tocar(page, '#progress', 'touchstart', 0.1);
+  await touchSeek.tocar(page, '#progress', 'touchmove', 0.4);
+  expect(await touchSeek.seeks(page)).toEqual([]);
+  await expect(page.locator('#progress')).toHaveClass(/previewing/);
+  const frac = await page.evaluate(() => document.getElementById('progress-fill').getBoundingClientRect().width / document.getElementById('progress').getBoundingClientRect().width);
+  expect(frac).toBeCloseTo(0.4, 1);
+  await touchSeek.tocar(page, '#progress', 'touchend', 0.4);
+  const seeks = await touchSeek.seeks(page);
+  expect(seeks).toHaveLength(1);
+  expect(seeks[0]).toBeCloseTo(120, 0);
+  // sem duração ainda, um toque não manda para 0:00
+  await touchSeek.armar(page, NaN);
+  await touchSeek.tocar(page, '#progress', 'touchstart', 0.7);
+  await touchSeek.tocar(page, '#progress', 'touchend', 0.7);
+  expect(await touchSeek.seeks(page)).toEqual([]);
 });
