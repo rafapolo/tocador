@@ -815,27 +815,16 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     sessionStorage.setItem('acervo', entry ? entry.data : decodeURIComponent(acervoParam));
     if (entry?.base_url) sessionStorage.setItem('acervo-base', entry.base_url);
   }
-  let defaultKey = DEFAULT_ACERVO;
-  let cfg = {};
-  try {
-    cfg = await trackedFetch(`${APP_ROOT}config.json`).then(r => r.ok ? r.json() : {});
-    if (cfg.acervo && KNOWN_ACERVOS[cfg.acervo]) defaultKey = cfg.acervo;
-  } catch {}
-  const defaultEntry = KNOWN_ACERVOS[defaultKey];
-  const dataUrl = sessionStorage.getItem('acervo') || cfg.dataUrl || defaultEntry.data;
-  // db isn't loaded yet, so this can't use the base_url hint; refined below.
-  const genresUrl = KNOWN_ACERVOS[resolveAcervoKey(dataUrl, acervoParam) ?? defaultKey]?.genres ?? null;
-
-  async function decompressGzUrl(url) {
-    const resp = await trackedFetch(url);
+  async function decompressGzUrl(url, signal) {
+    const resp = await trackedFetch(url, signal ? { signal } : undefined);
     if (!resp.ok) throw new Error(resp.status);
     return gunzipText(resp);
   }
   // A phone on a shaky connection gets "Failed to fetch" for a catalog that is fine (#665): retry a network
   // error or a 5xx twice, after 1 s and 3 s, before giving up. A 404 is final.
-  async function decompressGzUrlComRetry(url) {
+  async function decompressGzUrlComRetry(url, signal) {
     for (const espera of [1000, 3000, null]) {
-      try { return await decompressGzUrl(url); } catch (err) {
+      try { return await decompressGzUrl(url, signal); } catch (err) {
         const transitorio = err instanceof TypeError || /^5\d\d$/.test(err?.message);
         if (espera == null || !transitorio) throw err;
         await new Promise(r => setTimeout(r, espera));
@@ -843,11 +832,49 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     }
   }
 
+  // config.json only matters on the mirrors (hominiscanidae pins homi, uqt its own dataUrl), but waiting for it cost a
+  // round trip before the catalog on every first visit. So the catalog and the genre index the page will most likely
+  // need are asked for right away, and only refetched (the early request aborted) if config.json names other ones.
+  // A third-party ?acervo= can be any string: new URL() throwing here would leave the skeleton up for good.
+  const hrefDe = url => { try { return new URL(url, location.href).href; } catch { return String(url); } };
+  const adiantar = (url, ler) => {
+    if (!url) return null;
+    const ctl = new AbortController();
+    const promessa = ler(url, ctl.signal);
+    promessa.catch(() => {}); // an aborted or failed early request is dealt with when it is used, or not at all
+    return { href: hrefDe(url), promessa, ctl };
+  };
+  const usar = (adiantado, url, ler) => {
+    if (adiantado && url && adiantado.href === hrefDe(url)) return adiantado.promessa;
+    adiantado?.ctl.abort();
+    return url ? ler(url) : null;
+  };
+  const lerCatalogo = (url, signal) => decompressGzUrlComRetry(url, signal);
+  const lerGeneros = (url, signal) => decompressGzUrl(url, signal).then(t => JSON.parse(t));
+  // Asked for first, awaited last: the catalog stays the last trackedFetch(), the "last fetch" an error report quotes.
+  const cfgPronta = trackedFetch(`${APP_ROOT}config.json`).then(r => r.ok ? r.json() : {});
+  cfgPronta.catch(() => {});
+  const palpiteDados = sessionStorage.getItem('acervo') || KNOWN_ACERVOS[DEFAULT_ACERVO].data;
+  const catalogoAdiantado = adiantar(palpiteDados, lerCatalogo);
+  const generosAdiantados = adiantar(KNOWN_ACERVOS[resolveAcervoKey(palpiteDados, acervoParam) ?? DEFAULT_ACERVO]?.genres, lerGeneros);
+
+  let defaultKey = DEFAULT_ACERVO;
+  let cfg = {};
+  try {
+    cfg = await cfgPronta;
+    if (cfg.acervo && KNOWN_ACERVOS[cfg.acervo]) defaultKey = cfg.acervo;
+  } catch {}
+  const defaultEntry = KNOWN_ACERVOS[defaultKey];
+  const dataUrl = sessionStorage.getItem('acervo') || cfg.dataUrl || defaultEntry.data;
+  // db isn't loaded yet, so this can't use the base_url hint; refined below.
+  const genresUrl = KNOWN_ACERVOS[resolveAcervoKey(dataUrl, acervoParam) ?? defaultKey]?.genres ?? null;
+
   if (genresUrl) genreLoading = true;
+  else generosAdiantados?.ctl.abort();
 
   let catalogFailed = false;
   const [json, genresRaw] = await Promise.all([
-    decompressGzUrlComRetry(dataUrl).catch(err => {
+    usar(catalogoAdiantado, dataUrl, lerCatalogo).catch(err => {
       // A dead catalog URL (third-party ?acervo= gone, typo'd link) must not leave a
       // skeleton forever, nor stick in sessionStorage so every reload fails again.
       console.warn('[tocador] catalog fetch failed:', dataUrl, err);
@@ -858,7 +885,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
       return null;
     }),
     genresUrl
-      ? decompressGzUrl(genresUrl).then(t => JSON.parse(t)).catch(err => {
+      ? usar(generosAdiantados, genresUrl, lerGeneros).catch(err => {
           // Without it the Gêneros tab disappears for everyone: worth an issue.
           if (navigator.onLine) window.reportar?.('features', `índice de gêneros não carregou: ${resolveAcervoKey(dataUrl, acervoParam) ?? genresUrl}`, `${genresUrl}\n\n${descreverErro(err)}`);
           return null;

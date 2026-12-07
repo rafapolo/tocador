@@ -912,11 +912,12 @@ test('L52: --color-text-muted meets WCAG AA contrast (>=4.5:1) against page back
 // Fix #1: font-display swap → optional. `swap` reflows the header stats line
 // when the webfont lands (the CLS cluster the audit's trace flagged);
 // `optional` commits to the fallback for that page view instead.
-test('L53: Google Fonts stylesheet uses display=optional, never display=swap', async ({ page }) => {
+test('L53: the webfonts use font-display: optional, never swap', async ({ page }) => {
   await gotoWithFixture(page);
-  const href = await page.locator('link[href*="fonts.googleapis.com/css2"]').first().getAttribute('href');
-  expect(href).toContain('display=optional');
-  expect(href).not.toContain('display=swap');
+  const displays = await page.evaluate(() => [...document.styleSheets].flatMap(s => { try { return [...s.cssRules]; } catch { return []; } })
+    .filter(r => r instanceof CSSFontFaceRule).map(r => r.style.getPropertyValue('font-display')));
+  expect(displays.length).toBeGreaterThan(0);
+  expect(new Set(displays)).toEqual(new Set(['optional']));
 });
 
 // Unrelated fix made in passing during the same audit session.
