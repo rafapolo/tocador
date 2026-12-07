@@ -51,19 +51,18 @@ test('com ?acervo= na URL, só esse catálogo é pedido', async ({ page }) => {
 });
 
 test('as fontes vêm do próprio site e a conexão com o GitHub Pages abre cedo', async ({ page }) => {
-  const terceiros = [];
+  const terceiros = [], fontes = [];
   page.on('request', r => { if (/fonts\.(googleapis|gstatic)\.com/.test(r.url())) terceiros.push(r.url()); });
+  page.on('response', r => { if (/\.woff2$/.test(r.url())) fontes.push(`${r.status()} ${new URL(r.url()).pathname}`); });
   await gotoWithFixture(page);
-  expect(terceiros).toEqual([]);
   await expect(page.locator('link[rel="preconnect"][href="https://rafapolo.github.io"][crossorigin]')).toHaveCount(1);
   // sem preload de fonte: com prioridade alta, ela disputava a banda com o player.css e atrasava o primeiro desenho
   await expect(page.locator('link[rel="preload"][as="font"]')).toHaveCount(0);
-  // as duas famílias do CSS carregam destes arquivos (latin), e o latin-ext não é baixado para texto em português
-  await page.evaluate(() => document.fonts.ready);
-  const fontes = await page.evaluate(() => [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/"/g, '')));
-  expect(fontes).toEqual(expect.arrayContaining(['Inter', 'Playfair Display']));
-  const baixadas = await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name.split('/').pop()).filter(n => n.endsWith('.woff2')));
-  expect(baixadas.sort()).toEqual(['inter-latin.woff2', 'playfair-latin.woff2']);
+  // As duas famílias baixam daqui, só o latin (os acentos do português estão nele). Não se confere se a fonte foi
+  // usada: com font-display: optional, a que passa da janela de ~100 ms fica de fora dessa visita (o WebKit a marca
+  // como 'error'), e numa máquina carregada, como a do CI, isso acontece.
+  await expect.poll(() => fontes.slice().sort()).toEqual(['200 /assets/inter-latin.woff2', '200 /assets/playfair-latin.woff2']);
+  expect(terceiros).toEqual([]);
 });
 
 // O índice de gêneros (250 KB no homi) dividia a banda com o catálogo e segurava a grade ~1,2 s no 4G lento. Agora só
