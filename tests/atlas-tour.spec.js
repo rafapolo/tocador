@@ -17,6 +17,9 @@ async function boot(page, url = '/atlas.html') {
   await page.route('**/hominiscanidae/data/homi-albums.json.gz', r => r.fulfill(gz(fx('atlas-homi.json.gz'))));
   await page.route('**/capa-min.jpg', r => r.fulfill({ status: 404 }));
   await page.goto(url);
+  // /atlas/tour/ é uma página que faz location.replace() para /atlas: um evaluate logo depois do goto ainda podia cair
+  // nela, sem window.__atlas (falhou no WebKit do CI em 2026-12-07).
+  await page.waitForFunction(() => !!window.__atlas);
   const semGL = await page.evaluate(() => !document.createElement('canvas').getContext('webgl'));
   test.skip(semGL, 'este navegador não tem WebGL em modo headless; o mapa precisa dele');
   await page.evaluate(() => window.__atlas.pronto);
