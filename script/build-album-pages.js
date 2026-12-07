@@ -293,6 +293,35 @@ ${headMeta({ title, desc, canonical, image: cover && coverUrl(meta.base_url, cov
 `;
 }
 
+// An album page that moved (data/album-slugs-antigos.json, script/build-slugs-antigos.js): the old address forwards
+// to the new one. GitHub Pages can't answer 301, but an instant meta refresh is read by Google as a permanent redirect,
+// and the canonical says the same. The query and fragment (#t3) go along for people.
+function redirectPage(destino) {
+  const href = esc(destino);
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>♪ Tocador</title>
+<link rel="canonical" href="${href}">
+<meta http-equiv="refresh" content="0; url=${href}">
+<script>location.replace(${JSON.stringify(destino).replace(/</g, '\\u003c')} + location.search + location.hash)</script>
+</head>
+<body><p><a href="${href}">Este álbum mudou de endereço</a></p></body>
+</html>
+`;
+}
+
+// Old slug -> the album page it became, following renames of renames; null when none is in today's catalog or the
+// old slug is in use again (by another album, or a genero/artista folder).
+function resolverSlugAntigo(antigos, slug, atuais) {
+  if (atuais.has(slug) || slug === 'genero' || slug === 'artista') return null;
+  const vistos = new Set([slug]);
+  let alvo = antigos[slug];
+  while (alvo && !atuais.has(alvo) && !vistos.has(alvo)) { vistos.add(alvo); alvo = antigos[alvo]; }
+  return alvo && atuais.has(alvo) ? alvo : null;
+}
+
 // Every genre of a catalog, parents ("Latin") and subgenres ("Latin---Samba") alike, with the same rule as the grid:
 // an album is under every genre one of its tracks has. albums[] starts with those where the genre ranks highest.
 function catalogGenres(entries, index) {
@@ -444,7 +473,9 @@ function loadGenres(file) {
   return Object.fromEntries(Object.entries(a).map(([p, idx]) => [p, idx.map(i => g[i])]));
 }
 
-function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname, '..', 'index.html'), genresDir = path.join(__dirname, '..', 'data') }) {
+function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname, '..', 'index.html'), genresDir = path.join(__dirname, '..', 'data'),
+  slugsAntigosFile = path.join(__dirname, '..', 'data', 'album-slugs-antigos.json') }) {
+  const slugsAntigos = fs.existsSync(slugsAntigosFile) ? JSON.parse(fs.readFileSync(slugsAntigosFile, 'utf8')) : {};
   const template = playerTemplate(fs.readFileSync(templateFile, 'utf8'));
   const sitemaps = [], sitemapDatas = [];
   const summary = [];
@@ -482,11 +513,22 @@ function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname
       fs.writeFileSync(path.join(dir, 'index.html'), artistPage({ alias, meta, artist }));
     }
 
+    const atuais = new Set(slugs);
+    let redirecionados = 0;
+    for (const antigo of Object.keys(slugsAntigos[alias] || {})) {
+      const alvo = resolverSlugAntigo(slugsAntigos[alias], antigo, atuais);
+      if (!alvo) continue;
+      const dir = path.join(root, antigo);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'index.html'), redirectPage(`${SITE}/${alias}/${alvo}/`));
+      redirecionados++;
+    }
+
     const smName = `sitemap-albums-${alias}.xml`;
     fs.writeFileSync(path.join(out, smName), sitemapFor(alias, entries, meta, genres, lastmod[alias] || null));
     sitemapDatas.push(lastmod[alias] || null);
     sitemaps.push(smName);
-    summary.push(`${alias}: ${entries.length} album pages, ${artists.length} artist pages, ${genres.length} genre pages (${genres.filter(indexavel).length} indexable), lastmod ${lastmod[alias] || 'none'} → ${alias}/, ${smName}`);
+    summary.push(`${alias}: ${entries.length} album pages, ${artists.length} artist pages, ${genres.length} genre pages (${genres.filter(indexavel).length} indexable), ${redirecionados} old album slugs redirected, lastmod ${lastmod[alias] || 'none'} → ${alias}/, ${smName}`);
   }
 
   let index = '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
@@ -498,7 +540,7 @@ function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname
   return summary;
 }
 
-module.exports = { build, playerTracks, playerTemplate, albumPage, artistPage, catalogArtists, catalogGenres, genrePage, indexPage, sitemapFor, sitemapPaginas };
+module.exports = { build, redirectPage, resolverSlugAntigo, playerTracks, playerTemplate, albumPage, artistPage, catalogArtists, catalogGenres, genrePage, indexPage, sitemapFor, sitemapPaginas };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
