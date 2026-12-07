@@ -65,3 +65,66 @@ test('as fontes vêm do próprio site e a conexão com o GitHub Pages abre cedo'
   const baixadas = await page.evaluate(() => performance.getEntriesByType('resource').map(e => e.name.split('/').pop()).filter(n => n.endsWith('.woff2')));
   expect(baixadas.sort()).toEqual(['inter-latin.woff2', 'playfair-latin.woff2']);
 });
+
+// O índice de gêneros (250 KB no homi) dividia a banda com o catálogo e segurava a grade ~1,2 s no 4G lento. Agora só
+// é pedido quando o catálogo chega, salvo num link de gênero, que precisa dele para o primeiro desenho.
+test.describe('índice de gêneros', () => {
+  const zlib = require('zlib');
+  const { fixtureGz } = require('./helpers');
+  const paths = JSON.parse(zlib.gunzipSync(fixtureGz)).albums.map(a => a.path.normalize('NFC'));
+  const indice = { v: 2, g: ['Latin---Samba', 'Jazz---Jazz-Funk'], a: Object.fromEntries(paths.map((p, i) => [p, i === 0 ? [0, 1] : [0]])) };
+  const gz = body => ({ status: 200, headers: { 'Content-Type': 'application/gzip', 'Content-Encoding': 'identity' }, body });
+  // registra quando o catálogo terminou de chegar e quando o índice foi pedido; o índice responde após `atraso` ms
+  async function rotas(page, { atrasoCatalogo = 0, atraso = 0 } = {}) {
+    const t = {};
+    await page.route('**/homi-albums.json.gz', async r => {
+      await new Promise(x => setTimeout(x, atrasoCatalogo));
+      t.catalogo = Date.now();
+      await r.fulfill(gz(fixtureGz));
+    });
+    return { t, generos: () => page.route('**/*-genres.json.gz', async r => {
+      t.generos ??= Date.now();
+      await new Promise(x => setTimeout(x, atraso));
+      await r.fulfill(gz(zlib.gzipSync(JSON.stringify(indice)))).catch(() => {});
+    }) };
+  }
+
+  test('sem gênero na URL, é pedido depois do catálogo e a grade não o espera', async ({ page }) => {
+    const { t, generos } = await rotas(page, { atrasoCatalogo: 400, atraso: 2000 });
+    await page.route('**/report-error', r => r.fulfill({ status: 204 }));
+    await page.route('**/capa-m*.jpg', r => r.fulfill({ status: 404 }));
+    await generos();
+    await page.goto('/');
+    await page.waitForSelector('.album-item', { timeout: 1500 });   // bem antes dos 2 s do índice
+    expect(t.generos).toBeGreaterThanOrEqual(t.catalogo);
+    await expect(page.locator('.browse-tab[data-tab="genres"]')).toBeHidden();
+    // chegando, a aba aparece e o filtro funciona
+    await expect(page.locator('.browse-tab[data-tab="genres"]')).toBeVisible({ timeout: 5000 });
+    await page.evaluate(() => abrirGeneroNoBrowse('Jazz---Jazz-Funk'));
+    await expect(page.locator('#search-count')).toHaveText('1 álbum');
+  });
+
+  test('um gênero escolhido antes de o índice chegar filtra a grade quando ele chega', async ({ page }) => {
+    const { generos } = await rotas(page, { atraso: 1500 });
+    await page.route('**/report-error', r => r.fulfill({ status: 204 }));
+    await page.route('**/capa-m*.jpg', r => r.fulfill({ status: 404 }));
+    await generos();
+    await page.goto('/');
+    await page.waitForSelector('.album-item');
+    // a tag de gênero do acordeão do álbum (que vem das features) pode ser clicada antes
+    await page.evaluate(() => abrirGeneroNoBrowse('Latin---Samba'));
+    await expect(page.locator('#search-count')).toHaveText(`${paths.length} álbuns`, { timeout: 5000 });
+    await expect(page.locator('#browse-list a.browse-item[data-value="Latin---Samba"]')).toHaveClass(/active|selected/);
+  });
+
+  test('num link de gênero, é pedido junto com o catálogo e a grade já abre filtrada', async ({ page }) => {
+    const { t, generos } = await rotas(page, { atrasoCatalogo: 800 });
+    await page.route('**/report-error', r => r.fulfill({ status: 204 }));
+    await page.route('**/capa-m*.jpg', r => r.fulfill({ status: 404 }));
+    await generos();
+    await page.goto('/?genero=' + encodeURIComponent('Jazz---Jazz-Funk'));
+    await page.waitForSelector('.album-item');
+    expect(t.generos).toBeLessThan(t.catalogo);
+    await expect(page.locator('#search-count')).toHaveText('1 álbum');
+  });
+});

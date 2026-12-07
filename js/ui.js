@@ -466,6 +466,31 @@ function toggleMobileDrawer() {
 
 // ── Data ──────────────────────────────────────────────────────────────────
 
+// Genres of one album from the index: every genre its tracks have, most voted first; the parents for the tree.
+function generosDoAlbum(path) {
+  const genres = genreData?.[path.normalize('NFC')] ?? null;
+  return { genres, genreParents: genres ? new Set(genres.map(g => g.split('---')[0])) : null };
+}
+
+function mostrarAbaGeneros() {
+  const btn = document.querySelector('.browse-tab[data-tab="genres"]');
+  if (btn && genreData) { btn.hidden = false; btn.disabled = false; }
+}
+
+// The genre index arriving after the grid (see the catalog load in the init): fills every album in place, drops the
+// cached genre lists and shows the Gêneros tab. A genre picked meanwhile (an album's genre tag) is filtered again.
+function aplicarGeneros(raw) {
+  genreLoading = false;
+  genreData = normalizarIndiceGeneros(raw);
+  if (!genreData) return;
+  for (const a of albums) Object.assign(a, generosDoAlbum(a.path));
+  _cachedGenres = null;
+  _cachedGenreTree = null;
+  mostrarAbaGeneros();
+  if (activeGenre) filterAlbums();
+  else if (virtualBrowseList && browseTab === 'genres') renderBrowsePanel();
+}
+
 function buildAlbums() {
   // Perf opt 2: pre-lowercase strings once here so filterAlbums() avoids repeated .toLowerCase() calls.
   // Before: filterAlbums with search query = ~4 .toLowerCase() calls × N albums per filter.
@@ -505,8 +530,6 @@ function buildAlbums() {
         indisponivel: typeof faixaIndisponivel === 'function' ? faixaIndisponivel(BASE_URL, album.path, track.file) : undefined,
       };
     });
-    // Every genre any of its tracks has in its top 3, most voted first (see normalizarIndiceGeneros()).
-    const genres = genreData?.[album.path.normalize('NFC')] ?? null;
     // Folded keys of every artist on the album (album-level + per-track), so the
     // activeArtist filter is a Set lookup instead of re-running parseArtists()
     // over every album and track on each filter pass.
@@ -523,8 +546,8 @@ function buildAlbums() {
       cover: album.has_cover !== false ? `${BASE_URL}/${encodeURIComponent(album.path)}/capa-min.jpg` : null,
       tracks, nameLower, artistsLower, pathLower, artistKeys,
       srcTracks: album.tracks,   // the catalog's own order: per-track data built offline is aligned to it
-      genres,
-      genreParents: genres ? new Set(genres.map(g => g.split('---')[0])) : null,
+      // Every genre any of its tracks has in its top 3, most voted first (see normalizarIndiceGeneros()).
+      ...generosDoAlbum(album.path),
     };
   });
   albums.sort((a, b) => b.year - a.year);
@@ -856,7 +879,13 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
   cfgPronta.catch(() => {});
   const palpiteDados = sessionStorage.getItem('acervo') || KNOWN_ACERVOS[DEFAULT_ACERVO].data;
   const catalogoAdiantado = adiantar(palpiteDados, lerCatalogo);
-  const generosAdiantados = adiantar(KNOWN_ACERVOS[resolveAcervoKey(palpiteDados, acervoParam) ?? DEFAULT_ACERVO]?.genres, lerGeneros);
+  // The genre index (250 KB for homi) shared the line with the catalog and held the grid back ~1.2 s on a slow 4G
+  // (measured 2026-12-07). Only a genre link needs it before the first render; otherwise it is asked for once the
+  // catalog is in, and aplicarGeneros() fills it in.
+  const generoCedo = !!getGeneroFromUrl();
+  const generosAdiantados = generoCedo
+    ? adiantar(KNOWN_ACERVOS[resolveAcervoKey(palpiteDados, acervoParam) ?? DEFAULT_ACERVO]?.genres, lerGeneros)
+    : null;
 
   let defaultKey = DEFAULT_ACERVO;
   let cfg = {};
@@ -872,6 +901,12 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
   if (genresUrl) genreLoading = true;
   else generosAdiantados?.ctl.abort();
 
+  const lerIndiceGeneros = () => usar(generosAdiantados, genresUrl, lerGeneros).catch(err => {
+    // Without it the Gêneros tab disappears for everyone: worth an issue.
+    if (navigator.onLine) window.reportar?.('features', `índice de gêneros não carregou: ${resolveAcervoKey(dataUrl, acervoParam) ?? genresUrl}`, `${genresUrl}\n\n${descreverErro(err)}`);
+    return null;
+  });
+
   let catalogFailed = false;
   const [json, genresRaw] = await Promise.all([
     usar(catalogoAdiantado, dataUrl, lerCatalogo).catch(err => {
@@ -884,13 +919,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
       catalogFailed = true;
       return null;
     }),
-    genresUrl
-      ? usar(generosAdiantados, genresUrl, lerGeneros).catch(err => {
-          // Without it the Gêneros tab disappears for everyone: worth an issue.
-          if (navigator.onLine) window.reportar?.('features', `índice de gêneros não carregou: ${resolveAcervoKey(dataUrl, acervoParam) ?? genresUrl}`, `${genresUrl}\n\n${descreverErro(err)}`);
-          return null;
-        })
-      : Promise.resolve(null),
+    genresUrl && generoCedo ? lerIndiceGeneros() : null,
   ]);
   if (catalogFailed) {
     sessionStorage.removeItem('acervo');
@@ -906,6 +935,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     albumsList.replaceChildren(p);
     return;
   }
+  const generosTarde = genresUrl && !generoCedo ? lerIndiceGeneros() : null;
   // Accepts both the v1 (row) and v2 (columnar) payloads; always yields v1 shape.
   await ensureDecodeAcervo();
   try {
@@ -919,7 +949,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     return;
   }
   genreData = normalizarIndiceGeneros(genresRaw);
-  genreLoading = false;
+  genreLoading = !!generosTarde;
   BASE_URL = db.meta?.base_url || cfg.baseUrl || sessionStorage.getItem('acervo-base') || defaultEntry.base_url || '';
   // Now that db.meta is available, resolve for real — sub-pages and the switcher
   // must follow the acervo actually loaded, not the deployment's default.
@@ -986,16 +1016,10 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
   // Init browse panel VirtualList and apply initial state
   if (_browseListEl) {
     virtualBrowseList = new VirtualList(_browseListEl);
-    // Enable/disable Genres tab based on genreData availability
-    const genresTabBtn = document.querySelector('.browse-tab[data-tab="genres"]');
-    if (genresTabBtn) {
-      if (genreData) {
-        genresTabBtn.hidden = false;
-        genresTabBtn.disabled = false;
-      }
-    }
+    mostrarAbaGeneros();   // with the index already in (a genre link); otherwise aplicarGeneros() does it
     renderBrowsePanel();
   }
+  generosTarde?.then(aplicarGeneros);
   salvosMudaram();
   // Salvou/removeu em outra aba do navegador: o coração e a lista acompanham.
   window.addEventListener('storage', e => { if (e.key === SALVOS_KEY || e.key === null) salvosMudaram(); });
