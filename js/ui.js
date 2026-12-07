@@ -1455,11 +1455,31 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     audio.currentTime = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * audio.duration;
   }
 
+  // Perf opt 7: touch-seek shows preview during drag but only commits on touchend.
+  // Before: every touchmove fired a Range request (expensive on mobile).
+  // After: visual feedback via CSS, single seek on release.
+  function previewSeek(clientX, barEl) {
+    if (!isFinite(audio.duration) || audio.duration <= 0) return 0;
+    const rect = barEl.getBoundingClientRect();
+    if (!rect.width) return 0;
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    barEl.style.setProperty('--preview-pct', pct);
+    barEl.classList.add('previewing');
+    return pct * audio.duration;
+  }
+  function endPreview(barEl) {
+    barEl.classList.remove('previewing');
+    barEl.style.removeProperty('--preview-pct');
+  }
+
   [mainProgressBar, overlayProgressBar].forEach(bar => {
     if (!bar) return;
     bar.addEventListener('click', e => seekFromClient(e.clientX, bar));
-    bar.addEventListener('touchstart', e => { e.preventDefault(); seekFromClient(e.touches[0].clientX, bar); }, { passive: false });
-    bar.addEventListener('touchmove',  e => { e.preventDefault(); seekFromClient(e.touches[0].clientX, bar); }, { passive: false });
+    let pendingSeek = null;
+    bar.addEventListener('touchstart', e => { e.preventDefault(); pendingSeek = previewSeek(e.touches[0].clientX, bar); }, { passive: false });
+    bar.addEventListener('touchmove',  e => { e.preventDefault(); pendingSeek = previewSeek(e.touches[0].clientX, bar); }, { passive: false });
+    bar.addEventListener('touchend', () => { if (pendingSeek !== null) { audio.currentTime = pendingSeek; pendingSeek = null; } endPreview(bar); });
+    bar.addEventListener('touchcancel', () => { pendingSeek = null; endPreview(bar); });
 
     // Mouse drag-to-seek. preventDefault on mousedown stops the browser from
     // starting a native text-selection drag as the pointer moves off the bar —
@@ -1642,6 +1662,20 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
         break;
     }
   });
+
+  // Perf opt 6: prefetch features file during idle so Pegada opens instantly.
+  // The SW caches it, so the first open doesn't wait for a ~1 MB download.
+  if ('requestIdleCallback' in window) {
+    requestIdleCallback(() => {
+      const key = activeAcervoKey;
+      const url = db?.meta?.features_url || (key && `${APP_ROOT}data/${key}-features.json.gz`);
+      if (url) {
+        const link = document.createElement('link');
+        link.rel = 'prefetch'; link.as = 'fetch'; link.href = url;
+        document.head.appendChild(link);
+      }
+    }, { timeout: 3000 });
+  }
 });
 
 // ── Service Worker (PWA) ──────────────────────────────────────────────────

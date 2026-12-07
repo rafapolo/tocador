@@ -453,9 +453,24 @@ function seekFromClient(clientX) {
   const r = progressEl.getBoundingClientRect();
   audio.currentTime = Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * audio.duration;
 }
+function previewSeek(clientX) {
+  if (!audio.duration) return 0;
+  const r = progressEl.getBoundingClientRect();
+  const pct = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  progressEl.style.setProperty('--preview-pct', pct);
+  progressEl.classList.add('previewing');
+  return pct * audio.duration;
+}
+function endPreview() {
+  progressEl.classList.remove('previewing');
+  progressEl.style.removeProperty('--preview-pct');
+}
+let pendingSeek = null;
 progressEl.addEventListener('click', e => seekFromClient(e.clientX));
-progressEl.addEventListener('touchstart', e => { e.preventDefault(); seekFromClient(e.touches[0].clientX); }, { passive: false });
-progressEl.addEventListener('touchmove',  e => { e.preventDefault(); seekFromClient(e.touches[0].clientX); }, { passive: false });
+progressEl.addEventListener('touchstart', e => { e.preventDefault(); pendingSeek = previewSeek(e.touches[0].clientX); }, { passive: false });
+progressEl.addEventListener('touchmove',  e => { e.preventDefault(); pendingSeek = previewSeek(e.touches[0].clientX); }, { passive: false });
+progressEl.addEventListener('touchend', () => { if (pendingSeek !== null) { audio.currentTime = pendingSeek; pendingSeek = null; } endPreview(); });
+progressEl.addEventListener('touchcancel', () => { pendingSeek = null; endPreview(); });
 
 coverImg.addEventListener('error', () => {
   if (curAlbum) failed.add(curAlbum.path);
