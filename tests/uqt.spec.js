@@ -1041,15 +1041,26 @@ test('L72: the heart-play button plays the saved albums in a row and stops at th
   await expect(btn).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('L73: opening an album outside the saved queue leaves the mode', async ({ page }) => {
+test('L73: playing an album outside the saved queue leaves the mode; only opening one does not', async ({ page }) => {
   await gotoWithFixture(page, '/?acervo=uqt');
-  await page.locator('.album-item', { hasText: 'Pixinguinha' }).click();
-  await page.locator('#album-header .album-like').click();
-  await page.locator('#btn-play-saved').click();
+  for (const nome of ['Construção', 'Pixinguinha']) {
+    await page.locator('.album-item', { hasText: nome }).click();
+    await page.locator('#album-header .album-like').click();
+  }
+  const btn = page.locator('#btn-play-saved');
+  await btn.click();
+  await expect(page.locator('#album-header h2')).toHaveText('Acervo Raro');   // Pixinguinha, the latest saved
+  // browsing elsewhere keeps the queue: next goes on to the next saved album
   await page.locator('.album-item', { hasText: 'Luiz Gonzaga' }).click();
-  await page.evaluate(() => playNext());
-  await expect(page.locator('#btn-play-saved')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#album-header h2')).toHaveText('Saudade do Nordeste');
+  await page.evaluate(() => playNext());
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#album-header h2')).toHaveText('Construção');
+  // playing a track of an album outside the queue ends it at once
+  await page.locator('.album-item', { hasText: 'Luiz Gonzaga' }).click();
+  await page.locator('#track-list .track-item').first().click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => savedQueue)).toBeNull();
 });
 
 test('L74: the artist filter offers a link to the artist page', async ({ page }) => {

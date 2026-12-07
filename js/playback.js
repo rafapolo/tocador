@@ -89,6 +89,7 @@ function esvaziarReserva() {
 function playTrack(track) {
   if (track?.indisponivel) return;   // a known-broken file (js/faixas-indisponiveis.js) never plays
   currentTrack = track;
+  if (savedQueue) savedQueueActive();   // a track from outside the queue ends it now, not at the next track change
   updateNowPlaying();
   const newSrc = `${BASE_URL}/${track.file}`;
   // Only while the page is visible. Hidden (screen locked, app in the background), iOS refuses play() on an element the
@@ -276,9 +277,11 @@ function toggleSavedQueue() {
   playTrack(album.tracks.find(trackPlayable));
 }
 
-// Abrir um álbum de fora da fila encerra o modo: quem escolheu outra coisa não espera voltar aos salvos.
+// Tocar um álbum de fora da fila encerra o modo: quem escolheu outra coisa não espera voltar aos salvos. Só abrir
+// outro não encerra (no celular a gaveta dele abre com a música seguindo; decisão de 2026-12-07): conta o álbum que
+// está tocando, e playTrack() confere a cada faixa.
 function savedQueueActive() {
-  if (savedQueue && !savedQueue.includes(selectedAlbum)) setSavedQueue(null);
+  if (savedQueue && !savedQueue.includes(albumTocando())) setSavedQueue(null);
   return !!savedQueue;
 }
 

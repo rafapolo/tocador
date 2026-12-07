@@ -477,6 +477,25 @@ test.describe('next track on a phone', () => {
       .toMatch(/Deus lhe Pague|sem mediaSession/);
   });
 
+  test('a saved queue survives browsing another album and ends only when a track outside it plays', async ({ page }) => {
+    await tocarConstrucao(page);
+    await page.evaluate(() => {
+      const por = t => albums.find(a => a.tracks[0].title === t);
+      setSavedQueue([por('Construção'), albums.find(a => a.title === 'Caetano Veloso' || a.name === 'Caetano Veloso') ?? albums.find(a => !a.tracks.some(x => x.title === 'Construção' || x.title === 'Tudo que Você Podia Ser'))]);
+      playTrack(selectedAlbum.tracks[selectedAlbum.tracks.length - 1]);
+    });
+    const segunda = await page.evaluate(() => savedQueue[1].tracks.find(trackPlayable).title);
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    await page.evaluate(() => document.getElementById('audio').dispatchEvent(new Event('ended')));
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: segunda, tocando: true });
+    expect(await page.evaluate(() => !!savedQueue)).toBe(true);
+    // a track of the album open in the drawer, outside the queue: the queue ends at once
+    await card(page, 'Clube da Esquina').locator('.album-item-title').click();
+    await page.locator('#drawer-track-list .track-item').first().click();
+    await expect.poll(() => page.evaluate(() => savedQueue)).toBeNull();
+    await expect.poll(() => estado(page)).toMatchObject({ faixa: 'Tudo que Você Podia Ser' });
+  });
+
   // Screen locked / app in the background: iOS refuses play() on an element the listener never started, and the old
   // one has been paused and emptied by then, so a swap there left the album silent. Hidden, the next track loads in
   // the element that was playing, synchronously inside 'ended', the way the player worked before it had two.
