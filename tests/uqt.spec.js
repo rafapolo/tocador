@@ -825,7 +825,9 @@ test('L63b: sharing past 5 s into a track links that moment', async ({ page }) =
   await page.locator('.album-item', { hasText: 'Construção' }).click();
   await page.locator('#track-list .track-item').first().click();
   await expect.poll(() => page.evaluate(() => document.getElementById('audio').readyState)).toBeGreaterThanOrEqual(1);
-  await page.evaluate(() => { document.getElementById('audio').currentTime = 6.4; });
+  // Paused first: playing, a slow CI runner got to 0:07 before the click (WebKit, 2026-12-07). The link names the
+  // loaded track's moment whether or not it is playing.
+  await page.evaluate(() => { const a = document.getElementById('audio'); a.pause(); a.currentTime = 6.4; });
   await page.locator('#album-header .album-share').click();
   await expect(page.locator('#toast')).toContainText('a partir de 0:06');
   expect(await page.evaluate(() => window.__copied))
