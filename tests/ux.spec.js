@@ -27,6 +27,24 @@ test.describe('card play button', () => {
     await expect.poll(() => page.evaluate(() => document.getElementById('audio').paused)).toBe(false);
   });
 
+  // Abrir o álbum só prepara a faixa 1 (sem marcá-la); o ▶ do card nesse álbum caía no ramo "pausa/retoma" e tocava
+  // sem marcar a faixa na lista nem na gaveta (desde 106eba1, quando o ▶ chegou).
+  for (const [nome, vp] of [['desktop', null], ['phone', { width: 390, height: 844 }]]) {
+    test(`after opening the album, the ▶ marks the track it plays (${nome})`, async ({ page }) => {
+      if (vp) await page.setViewportSize(vp);
+      await gotoWithFixture(page);
+      const c = card(page, 'Construção');
+      await c.locator('.album-item-title').click();
+      expect(await page.evaluate(() => document.getElementById('audio').paused)).toBe(true);
+      await c.hover();
+      await c.locator('.card-play').click({ position: { x: 45, y: 45 } });
+      await expect.poll(() => page.evaluate(() => document.getElementById('audio').paused)).toBe(false);
+      const lista = vp ? '#drawer-track-list' : '#track-list';
+      await expect(page.locator(`${lista} .track-item`).first()).toHaveClass(/playing/);
+      await expect(page.locator('#btn-play')).toHaveClass(/playing/);
+    });
+  }
+
   test('a click on the card body still only primes (C17)', async ({ page }) => {
     await gotoWithFixture(page);
     await card(page, 'Construção').locator('.album-item-title').click();
@@ -380,6 +398,56 @@ test.describe('gapless next track', () => {
     await page.locator('#track-list .track-item').nth(2).click();
     expect(await page.evaluate(() => audioReserva.getAttribute('src'))).toBeNull();
     expect(await page.evaluate(() => document.getElementById('audio').src)).toContain(await page.evaluate(() => selectedAlbum.tracks[2].file));
+  });
+});
+
+// Celular: o ▶ do card fica no meio da capa (ficava no canto de baixo à direita, e um toque no meio só abria o álbum),
+// e Enter na busca fecha a gaveta de faixas para mostrar o resultado.
+test.describe('phone grid and search', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the card ▶ sits in the middle of the cover', async ({ page }) => {
+    await gotoWithFixture(page);
+    const c = card(page, 'Construção');
+    // capa e botão medidos no mesmo instante: o grid virtual pode reposicionar o card entre duas medições
+    const m = await c.evaluate(card => {
+      const capa = card.querySelector('.album-cover-thumb').getBoundingClientRect();
+      const el = card.querySelector('.card-play'), r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      return { capa: { x: capa.x, y: capa.y, width: capa.width, height: capa.height },
+               cx: r.x + r.width / 2, cy: r.y + r.height / 2, ji: cs.justifyItems, ai: cs.alignItems };
+    });
+    const { capa } = m;
+    expect(m.ji).toMatch(/center/);   // grid de um item: com place-items center o ::before fica no meio da caixa
+    expect(m.ai).toMatch(/center/);
+    expect(Math.abs(m.cx - (capa.x + capa.width / 2))).toBeLessThan(2);
+    expect(Math.abs(m.cy - (capa.y + capa.height / 2))).toBeLessThan(2);
+    // um toque no meio da capa (o centro do .card-play) toca o álbum
+    await c.locator('.card-play').tap();
+    await expect.poll(() => page.evaluate(() => document.getElementById('audio').paused)).toBe(false);
+    await expect(page.locator('#drawer-track-list .track-item').first()).toHaveClass(/playing/);
+  });
+
+  for (const tecla of ['Enter', 'NumpadEnter']) {
+    test(`${tecla} in the search closes the track drawer`, async ({ page }) => {
+      await gotoWithFixture(page);
+      await card(page, 'Construção').locator('.album-item-title').click();
+      await expect(page.locator('#mobile-track-drawer')).toHaveClass(/open/);
+      const busca = page.locator('#search-input');
+      await busca.focus();
+      await busca.fill('a');
+      await busca.press(tecla);
+      await expect(page.locator('#mobile-track-drawer')).not.toHaveClass(/open/);
+      await expect(page.locator('#btn-tracklist')).toHaveAttribute('aria-expanded', 'false');
+      expect(await page.evaluate(() => document.activeElement?.id)).not.toBe('search-input');   // fecha o teclado
+    });
+  }
+
+  test('typing without Enter leaves the drawer open', async ({ page }) => {
+    await gotoWithFixture(page);
+    await card(page, 'Construção').locator('.album-item-title').click();
+    await page.locator('#search-input').fill('a');
+    await page.waitForTimeout(300);
+    await expect(page.locator('#mobile-track-drawer')).toHaveClass(/open/);
   });
 });
 

@@ -642,7 +642,8 @@ function openAlbum(album) {
 function playAlbumFromCard(album, item) {
   const audio = document.getElementById('audio');
   if (selectedAlbum === album && currentTrack && album.tracks.includes(currentTrack)) {
-    if (audio.paused) safePlay(audio); else audio.pause();
+    // playTrack, not a bare play(): opening the album only primed track 1, unmarked in the list and the drawer
+    if (audio.paused) playTrack(currentTrack); else audio.pause();
     return;
   }
   document.querySelector('#albums-list .album-item.active')?.classList.remove('active');
@@ -1489,6 +1490,16 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     searchQuery = typed;
     clearTimeout(searchDebounce);
     searchDebounce = setTimeout(() => { filterAlbums(); updateQueryInUrl(searchQuery.trim(), false); }, 150);
+  });
+
+  // Enter on a phone: the drawer would hide the results, and the virtual keyboard goes with the blur
+  _searchInput?.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.isComposing || !isMobile()) return;
+    e.preventDefault();
+    clearTimeout(searchDebounce);
+    filterAlbums(); updateQueryInUrl(searchQuery.trim(), false);
+    closeMobileDrawer();
+    this.blur();
   });
 
   const clearSearch = () => {

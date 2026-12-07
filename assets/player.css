@@ -678,7 +678,7 @@ body {
 .album-item:hover .card-play,
 .album-item:focus-visible .card-play { opacity: 1; }
 @media (hover: none) {
-  .card-play { opacity: 1; place-items: end; padding: 6px; box-sizing: border-box; }
+  .card-play { opacity: 1; }
   .card-play::before { width: 36px; height: 36px; background-size: 20px; }
 }
 body.is-playing .album-item.playing-album .card-play::before {
