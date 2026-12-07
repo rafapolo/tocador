@@ -1048,6 +1048,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
       switchBrowseTab('genres');
       filterAlbums();
       virtualBrowseList?.scrollToValue(activeGenre);
+      canonicalDoGenero(activeGenre);
     }
     else if (initialArtista) { activeArtist = initialArtista; filterAlbums(); }
   }

@@ -210,6 +210,24 @@ function setMeta(attr, key, value) {
   el.setAttribute('content', value);
 }
 
+// <link rel=canonical> and og:url together (absolute URLs).
+function setCanonical(url) {
+  let c = document.querySelector('link[rel="canonical"]');
+  if (!c) { c = document.createElement('link'); c.rel = 'canonical'; document.head.appendChild(c); }
+  c.href = url;
+  setMeta('property', 'og:url', url);
+}
+
+// A genre filter opened from a URL (?acervo=&genero=, mirrors and old links) names the genre's static page as
+// canonical: it is the indexable copy (script/build-album-pages.js genrePage()). Before, these URLs fell back to
+// ?acervo=<alias>, one more near-duplicate of the acervo's grid for Search Console to sort out (2026-12-07).
+// Artist filters (?artista=) keep the acervo's URL: their static pages are noindex by choice, and the index.html
+// head script no longer copies artista into the canonical.
+function canonicalDoGenero(genero) {
+  if (!activeAcervoKey || !genero) return;
+  setCanonical(`${SITE_ORIGIN}/${activeAcervoKey}/genero/${genreSlug(genero)}/`);
+}
+
 // Static, crawlable page for an album: /<acervo>/<slug>/ on tocador.cc, built at
 // deploy by script/build-album-pages.js with the same albumSlugs(). Only KNOWN_ACERVOS
 // get one, so a third-party ?acervo=<url> catalog returns null. Always tocador.cc,
@@ -348,15 +366,12 @@ function updateMetaTags(album) {
   setMeta('property', 'og:title', title);
   setMeta('property', 'og:description', desc);
   setMeta('property', 'og:image', image);
-  setMeta('property', 'og:url', url);
   setMeta('name', 'twitter:title', title);
   setMeta('name', 'twitter:description', desc);
   setMeta('name', 'twitter:image', image);
   setMeta('name', 'description', desc);
 
-  let canonical = document.querySelector('link[rel="canonical"]');
-  if (!canonical) { canonical = document.createElement('link'); canonical.rel = 'canonical'; document.head.appendChild(canonical); }
-  canonical.href = url;
+  setCanonical(url);
 
   const secsToIso = s => { const m = Math.floor(s / 60), sc = s % 60; return `PT${m}M${sc}S`; };
   const ld = {
