@@ -1,0 +1,17 @@
+# Deploying (moved from CLAUDE.md)
+
+### Deploying
+
+Automatic: pushing to `main` with changes to `proxy.js`, `package*.json`, `Dockerfile`,
+or `haloy.yaml` triggers `.github/workflows/deploy-proxy.yml`, which runs `haloy deploy`
+using GitHub-stored secrets and then gates on a real audio fetch through the proxy
+(`/health` alone can't be trusted — see Troubleshooting) before calling the run green.
+A separate scheduled workflow, `.github/workflows/cdn-health-monitor.yml`, re-checks
+every 30 minutes and auto-triggers one redeploy plus a tracking GitHub issue if the CDN
+is failing real fetches.
+
+Manual (break-glass fallback only — normal deploys should go through the push above):
+
+```bash
+set -a; . .env; set +a; haloy deploy   # requires HALOY_API_TOKEN + AWS creds in .env
+```
