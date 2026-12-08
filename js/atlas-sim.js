@@ -26,7 +26,7 @@
   'use strict';
   const at = window.__atlas;
   if (!at) return;
-  const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js';
+  const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js';
   const reduz = matchMedia('(prefers-reduced-motion: reduce)');
   const $ = id => document.getElementById(id);
   const SOME_S = 5;            // calado por tanto tempo, o músico sai
