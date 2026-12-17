@@ -861,6 +861,26 @@ test('L67: an unknown album slug says so instead of opening another album', asyn
   expect(new URL(page.url()).search).toBe('?acervo=uqt');
 });
 
+test('L67b: accordions pre-rendered on an album page are the player\'s again once opened', async ({ page }) => {
+  const slugs = globalThis.albumSlugs(fixtureCatalog.albums);
+  await page.route(/\/uqt\/[a-z0-9-]+\/$/, route => route.fulfill({
+    status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    body: albumPage({ template: playerShell, alias: 'uqt', meta: {}, album: fixtureCatalog.albums[0], slug: slugs[0],
+      instrumentos: ['instrumento gerado'], parecidos: ['Parecido Gerado'] }),
+  }));
+  await gotoWithFixture(page, `/uqt/${slugs[0]}/`);
+  await expect(page.locator('#album-header h2, #album-header h1')).toHaveText(fixtureCatalog.albums[0].title);
+  const inst = page.locator('.album-instrumentos').first();
+  await expect(inst).toBeVisible();
+  await inst.locator('summary').click();
+  await expect(inst.locator('.album-generos-tags')).not.toContainText('instrumento gerado');
+  // Another album while closed: opening shows that album's, not the pre-rendered one's.
+  await page.locator('.album-item', { hasText: 'Clube da Esquina' }).click();
+  const par = page.locator('.album-parecidos').first();
+  await par.locator('summary').click();
+  await expect(par.locator('.album-generos-tags')).not.toContainText('Parecido Gerado');
+});
+
 test('L62: browse panel links to the loaded acervo album index', async ({ page }) => {
   await gotoWithFixture(page, '/?acervo=homi');
   const link = page.locator('#acervo-index-link');

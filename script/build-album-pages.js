@@ -32,6 +32,10 @@ require('../js/acervo-format.js');
 // js/util.js is a classic script with no exports; these two must be the player's own (see artistSlugs()).
 const { fold, parseArtists } = new Function(
   `${fs.readFileSync(path.join(__dirname, '..', 'js', 'util.js'), 'utf8')}\nreturn { fold, parseArtists };`)();
+// The player's own readers of the audio features and the sound graph, so the pre-rendered accordions say what it says.
+const { decodeFeatures, instrumentosPt } = new Function(
+  `${fs.readFileSync(path.join(__dirname, '..', 'js', 'acervo-features.js'), 'utf8')}\nreturn { decodeFeatures, instrumentosPt };`)();
+require('../js/atlas-data.js');
 
 const SITE = 'https://tocador.cc';
 
@@ -172,6 +176,9 @@ function playerTemplate(html) {
   html = (head + body)
     .replace(/<html\b/, '<html data-album-pages')
     .replace(/\b(href|src)="(?:\.\/)?(?![a-z][a-z0-9+.-]*:|\/|#)/gi, '$1="/');
+  for (const c of ['album-generos', 'album-instrumentos', 'album-parecidos']) {
+    if (!new RegExp(`<details class="${c}" name="album-extra" hidden>`).test(html)) throw new Error(`index.html template: no <details class="${c}" name="album-extra" hidden>`);
+  }
   for (const id of ['album-header', 'track-list']) {
     if (!new RegExp(`id="${id}"[^>]*></`).test(html)) throw new Error(`index.html template: no empty #${id}`);
   }
@@ -187,7 +194,59 @@ function playerTemplate(html) {
 const PLAYER_CSS_EXTRA = `<style>.album-header-info h1{font-family:var(--font-display);font-size:1.4rem;margin-bottom:var(--spacing-xs);color:var(--color-text);line-height:1.3}` +
   `@media (max-width:768px){.album-header-info h1{font-size:1.3rem}}</style>`;
 
-function albumPage({ template, alias, meta, album, slug, genres = [] }) {
+// The three accordions under the tracklist ("Gêneros detectados", "Instrumentos detectados", "Soa parecido com"), which
+// the player fills from the audio analysis only when one is opened. Pre-rendered so the page says something of its own
+// to a crawler (the rest of the HTML is the player, the same on every album): genres link to their genre pages and
+// similar artists to one of their album pages. Only the desktop copy; the player refills both when one opens.
+const INSTRUMENTOS_MAX = 8;          // fillAlbumInstrumentos()
+const PARECIDOS_MAX = 10;            // fillAlbumParecidos()
+
+function albumInstrumentos(f, row, n) {
+  if (!f) return [];
+  const contagem = new Map();
+  for (let r = row; r < row + n; r++) {
+    for (const { nome, p } of instrumentosPt(f, r)) {
+      const c = contagem.get(nome) || contagem.set(nome, { n: 0, w: 0 }).get(nome);
+      c.n++;
+      c.w += p ?? 0;
+    }
+  }
+  return [...contagem].sort((a, b) => b[1].n - a[1].n || b[1].w - a[1].w).slice(0, INSTRUMENTOS_MAX).map(([nome]) => nome);
+}
+
+// Same order as fillAlbumParecidos(): the neighbours of each credited artist, interleaved by rank, no repeats;
+// with no credited artist in the graph, the album's own row.
+function albumParecidos(A, alias, album) {
+  if (!A?.viz?.som) return [];
+  const nomes = [...parseArtists(album.artist || '')];
+  for (const t of album.tracks || []) if (t.artists && t.artists !== album.artist) nomes.push(...parseArtists(t.artists.replace(/\x00/g, '; ')));
+  const proprios = [...new Set(nomes.map(n => A.indice.get(globalThis.chaveArtista(n))).filter(i => i !== undefined))];
+  const doAlbum = proprios.length ? null : A.vizAlbum(alias, globalThis.albumShareId(album.path));
+  if (!proprios.length && !doAlbum) return [];
+  const fileiras = doAlbum ? [doAlbum] : proprios.map(i => A.viz.som.subarray(i * A.k, (i + 1) * A.k));
+  const vistos = new Set(proprios), lista = [];
+  for (let r = 0; r < A.k; r++) for (const fl of fileiras) {
+    const v = fl[r];
+    if (v !== undefined && v < A.n && !vistos.has(v)) { vistos.add(v); lista.push(v); }
+  }
+  return lista.slice(0, PARECIDOS_MAX).map(v => A.nomes[v]);
+}
+
+function albumExtras({ alias, genres = [], instrumentos = [], parecidos = [], paginaDoArtista = () => null }) {
+  const tags = itens => `<div class="album-generos-tags">${itens.join('')}</div>`;
+  const out = {};
+  if (genres.length) out['album-generos'] = tags(genres.map(g =>
+    `<a class="album-genero" href="${SITE}/${alias}/genero/${pathEnc(g.slug)}/">${esc(g.name)}</a>`));
+  if (instrumentos.length) out['album-instrumentos'] = tags(instrumentos.map(n => `<span class="album-genero">${esc(n)}</span>`));
+  const links = parecidos.map(n => {
+    const href = paginaDoArtista(n);
+    return href ? `<a class="album-genero" href="${esc(href)}">${esc(n)}</a>` : `<span class="album-genero">${esc(n)}</span>`;
+  });
+  if (links.length) out['album-parecidos'] = tags(links);
+  return out;
+}
+
+function albumPage({ template, alias, meta, album, slug, genres = [], instrumentos = [], parecidos = [], paginaDoArtista }) {
   const tracks = playerTracks(album);
   const archive = meta.title || alias;
   const artist = album.artist || ''; // compilations often have none (6 in uqt, 113 in homi); say nothing rather than "desconhecido"
@@ -243,7 +302,12 @@ function albumPage({ template, alias, meta, album, slug, genres = [] }) {
       `<span class="track-duration">${fmtDuration(t.duration) || '-'}</span></li>`;
   }).join('');
 
-  return template
+  let html = template;
+  for (const [classe, conteudo] of Object.entries(albumExtras({ alias, genres, instrumentos, parecidos, paginaDoArtista }))) {
+    html = html.replace(new RegExp(`<details class="${classe}" name="album-extra" hidden>(<summary>[^<]*</summary>)<div class="album-generos-tags"></div>`),
+      (_, summary) => `<details class="${classe}" name="album-extra">${summary}${conteudo}`);
+  }
+  return html
     .replace('<!--ALBUM_HEAD-->', () => headMeta({ title, desc, canonical, image, ogType: 'music.album', ld }) + '\n' + PLAYER_CSS_EXTRA)
     .replace(/(id="album-header"[^>]*>)(<\/)/, (_, open, close) => open + header + close)
     .replace(/(id="track-list"[^>]*>)(<\/)/, (_, open, close) => open + rows + close);
@@ -473,20 +537,56 @@ function loadGenres(file) {
   return Object.fromEntries(Object.entries(a).map(([p, idx]) => [p, idx.map(i => g[i])]));
 }
 
+// data/<alias>-features.json.gz, checked against the catalog the way the player checks it: a payload built for another
+// catalog (an ETL that ran after the features) is dropped with a warning, and the pages go without instruments.
+function loadFeatures(file, albums, alias) {
+  if (!fs.existsSync(file)) return null;
+  const keys = [];
+  for (const a of albums) for (const t of a.tracks) keys.push(`${a.path}/${t.file}`.normalize('NFC'));
+  try { return decodeFeatures(JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8')), keys); }
+  catch (e) { console.warn(`${alias}: features ignored (${e.message})`); return null; }
+}
+
+function loadArtistas(file) {
+  if (!fs.existsSync(file)) return null;
+  try { return globalThis.decodeArtistas(JSON.parse(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'))); }
+  catch (e) { console.warn(`sound neighbours ignored (${e.message})`); return null; }
+}
+
 function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname, '..', 'index.html'), genresDir = path.join(__dirname, '..', 'data'),
-  slugsAntigosFile = path.join(__dirname, '..', 'data', 'album-slugs-antigos.json') }) {
+  slugsAntigosFile = path.join(__dirname, '..', 'data', 'album-slugs-antigos.json'), artistasFile = path.join(genresDir, 'atlas-artistas.json.gz') }) {
   const slugsAntigos = fs.existsSync(slugsAntigosFile) ? JSON.parse(fs.readFileSync(slugsAntigosFile, 'utf8')) : {};
   const template = playerTemplate(fs.readFileSync(templateFile, 'utf8'));
   const sitemaps = [], sitemapDatas = [];
   const summary = [];
-  for (const [alias, file] of catalogs) {
+  const carregados = catalogs.map(([alias, file]) => {
     if (!/^[a-z0-9-]+$/.test(alias)) throw new Error(`bad acervo alias: ${alias}`);
     const db = loadCatalog(file);
+    if (!db.albums?.length) throw new Error(`${alias}: catalog ${file} has no albums`);
+    return { alias, file, db, slugs: globalThis.albumSlugs(db.albums) };
+  });
+  // A similar artist links to their newest album page: in this acervo if they have one there, else in the other.
+  const albumDoArtista = new Map();   // fold(name) -> Map(alias -> { year, href })
+  for (const { alias, db, slugs } of carregados) {
+    db.albums.forEach((album, i) => {
+      // The graph has a node per credit as written ("Milton Nascimento & Lô Borges") as well as per artist.
+      for (const nome of new Set([album.artist, ...parseArtists(album.artist || '')].filter(Boolean))) {
+        const porAcervo = albumDoArtista.get(fold(nome)) || albumDoArtista.set(fold(nome), new Map()).get(fold(nome));
+        const atual = porAcervo.get(alias), year = album.year || 0;
+        if (!atual || year > atual.year) porAcervo.set(alias, { year, href: `${SITE}/${alias}/${slugs[i]}/` });
+      }
+    });
+  }
+  const artistas = loadArtistas(artistasFile);
+  for (const { alias, db, slugs } of carregados) {
     const meta = db.meta || {};
-    const albums = db.albums || [];
-    if (!albums.length) throw new Error(`${alias}: catalog ${file} has no albums`);
-    const slugs = globalThis.albumSlugs(albums);
+    const albums = db.albums;
     const entries = albums.map((album, i) => ({ album, slug: slugs[i] }));
+    const feats = loadFeatures(path.join(genresDir, `${alias}-features.json.gz`), albums, alias);
+    const paginaDoArtista = nome => {
+      const porAcervo = albumDoArtista.get(fold(nome));
+      return porAcervo ? (porAcervo.get(alias) || porAcervo.values().next().value).href : null;
+    };
 
     const root = path.join(out, alias);
     fs.rmSync(root, { recursive: true, force: true });
@@ -494,11 +594,16 @@ function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname
     const genres = catalogGenres(entries, loadGenres(path.join(genresDir, `${alias}-album-genres.json.gz`)));
     const indiceGeneros = loadGenres(path.join(genresDir, `${alias}-album-genres.json.gz`));
     const porValor = new Map(genres.map(g => [g.value, g]));
+    let row = 0, comExtras = 0;
     for (const e of entries) {
       const dir = path.join(root, e.slug);
       fs.mkdirSync(dir, { recursive: true });
       const generosAlbum = (indiceGeneros[e.album.path.normalize('NFC')] || []).map(v => porValor.get(v)).filter(Boolean);
-      fs.writeFileSync(path.join(dir, 'index.html'), albumPage({ template, alias, meta, album: e.album, slug: e.slug, genres: generosAlbum }));
+      const instrumentos = albumInstrumentos(feats, row, e.album.tracks.length);
+      row += e.album.tracks.length;
+      const parecidos = albumParecidos(artistas, alias, e.album);
+      if (instrumentos.length || parecidos.length) comExtras++;
+      fs.writeFileSync(path.join(dir, 'index.html'), albumPage({ template, alias, meta, album: e.album, slug: e.slug, genres: generosAlbum, instrumentos, parecidos, paginaDoArtista }));
     }
     for (const genre of genres) {
       const dir = path.join(root, 'genero', genre.slug);
@@ -528,7 +633,7 @@ function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname
     fs.writeFileSync(path.join(out, smName), sitemapFor(alias, entries, meta, genres, lastmod[alias] || null));
     sitemapDatas.push(lastmod[alias] || null);
     sitemaps.push(smName);
-    summary.push(`${alias}: ${entries.length} album pages, ${artists.length} artist pages, ${genres.length} genre pages (${genres.filter(indexavel).length} indexable), ${redirecionados} old album slugs redirected, lastmod ${lastmod[alias] || 'none'} → ${alias}/, ${smName}`);
+    summary.push(`${alias}: ${entries.length} album pages, ${artists.length} artist pages, ${genres.length} genre pages (${genres.filter(indexavel).length} indexable), ${redirecionados} old album slugs redirected, ${comExtras} with instruments or similar artists, lastmod ${lastmod[alias] || 'none'} → ${alias}/, ${smName}`);
   }
 
   let index = '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
@@ -540,7 +645,7 @@ function build({ out, catalogs, lastmod = {}, templateFile = path.join(__dirname
   return summary;
 }
 
-module.exports = { build, redirectPage, resolverSlugAntigo, playerTracks, playerTemplate, albumPage, artistPage, catalogArtists, catalogGenres, genrePage, indexPage, sitemapFor, sitemapPaginas };
+module.exports = { build, albumExtras, albumInstrumentos, albumParecidos, redirectPage, resolverSlugAntigo, playerTracks, playerTemplate, albumPage, artistPage, catalogArtists, catalogGenres, genrePage, indexPage, sitemapFor, sitemapPaginas };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
