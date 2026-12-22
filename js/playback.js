@@ -15,7 +15,7 @@ function safePlay(audio) {
       // in silence. Try again when the page comes back, and say so if that fails too.
       if (document.hidden) retomarAoVoltar(audio);
     } else if (err.name === 'NotSupportedError') {
-      // The <audio> 'error' listener (js/ui.js) finds out why and says so, with a retry.
+      // The <audio> 'error' listener (js/falha-audio.js) finds out why and says so, with a retry.
     } else if (err.name !== 'AbortError') {
       showToast('Não foi possível tocar a faixa', 4000);
     }
