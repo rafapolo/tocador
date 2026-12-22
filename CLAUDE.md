@@ -8,7 +8,11 @@ The detailed notes live in `docs/claude/`, read on demand (this file is loaded o
 
 | Area | Doc |
 |---|---|
-| Any file in `js/`, `assets/`, `index.html`, `radio.html`, `atlas.html`, `3d.html`, `sw.js`; atlas, tour, band (sim), grafo, Pegada, player, first load, search-facing pages / SEO meta | `docs/claude/frontend.md` |
+| Any file in `js/`, `assets/`, any `.html`, `sw.js`: file map, shared scripts, error reporting, PWA, tests | `docs/claude/frontend.md` (short, start here) |
+| Player: queue, gapless, retries, Pegada panel, cover/track conveniences, background playback, sound between tabs | `docs/claude/player.md` |
+| `/atlas`: the map, the Grafo view, the guided tour | `docs/claude/atlas.md` |
+| `/atlas` generated music and the band (sim) | `docs/claude/atlas-som.md` |
+| First load performance; search-facing pages, SEO meta, JSON-LD, `llms.txt` | `docs/claude/seo-carregamento.md` |
 | `proxy.js`, `lib/`, nginx, haloy, metrics, anything under `script/` | `docs/claude/backend-scripts.md` |
 | Acervo list (`KNOWN_ACERVOS`), `.json.gz` format, **v2 (columnar) payload**, **data flow** | `docs/claude/acervos.md` |
 | Generating an acervo (Rust/JS), **adding albums**, migrating to v2, syncing audio to S3, running the proxy, sitemaps | `docs/claude/tarefas.md` |
