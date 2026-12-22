@@ -190,9 +190,18 @@ test('a nota aparece quando sai no alto-falante, e o braço sobe antes dela', as
   await page.waitForTimeout(300);
   expect((await sim(page)).musicos.map(m => m.chave)).toEqual(['samba|perc']);
   await expect.poll(async () => (await sim(page)).musicos.length, { timeout: 4000 }).toBe(2);
-  // o percussionista prepara o golpe antes da próxima batida dele
-  await nota(page, { papel: 'surdo', familia: 'samba', vel: 0.6 }, 0.6);
-  await expect.poll(async () => (await sim(page)).musicos.find(m => m.chave === 'samba|perc').preparo, { timeout: 3000, intervals: [20] }).toBeGreaterThan(0.3);
+  // o percussionista prepara o golpe antes da próxima batida dele. A janela é de 140 ms: lida de fora, a cada ida e
+  // volta ao navegador, às vezes passava inteira entre duas leituras; aqui a página olha a cada quadro, em 3 batidas
+  const maior = await page.evaluate(() => new Promise(res => {
+    const t0 = window.__atlas.ouvidoSom(), fim = performance.now() + 4000;
+    for (const a of [0.6, 1.4, 2.2]) window.__atlasSim.nota({ papel: 'surdo', familia: 'samba', vel: 0.6, t: t0 + a });
+    let m = 0;
+    (function olhar() {
+      m = Math.max(m, window.__atlasSim.estado().musicos.find(x => x.chave === 'samba|perc')?.preparo ?? 0);
+      if (m > 0.3 || performance.now() > fim) res(m); else requestAnimationFrame(olhar);
+    })();
+  }));
+  expect(maior).toBeGreaterThan(0.3);
 });
 
 test('Sonificar, ZigZag e Simulação formam um grupo nos controles, nessa ordem, com ícones', async ({ page }) => {
@@ -412,6 +421,7 @@ test('percussão de mão em 3D e cabelos por gênero', async ({ page }) => {
 });
 
 test('ao lado do ✕, ampliar leva a banda à janela inteira (com margem); de novo ou Esc volta ao cartão', async ({ page }) => {
+  test.slow();   // no CI (GL em software) leva de 12 a 15 s; num runner lento passava dos 20 s
   await boot(page);
   await page.locator('#btn-sim').click();
   await expect.poll(() => sim(page)).not.toBeNull();
