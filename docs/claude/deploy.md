@@ -2,6 +2,13 @@
 
 ### Deploying
 
+**Site (GitHub Pages)**: `deploy.yml` runs on every push to `main`, daily and by hand. It calls `test.yml`
+first (unit, e2e chromium and e2e webkit in parallel jobs) and publishes only if all pass, the daily run
+included. `cdn.spec.js` hits the live CDN, so an outage there blocks the site too; to publish anyway:
+`gh workflow run deploy.yml -f pular_testes=true`.
+
+**Proxy**:
+
 Automatic: pushing to `main` with changes to `proxy.js`, `package*.json`, `Dockerfile`,
 or `haloy.yaml` triggers `.github/workflows/deploy-proxy.yml`, which runs `haloy deploy`
 using GitHub-stored secrets and then gates on a real audio fetch through the proxy

@@ -1,18 +1,23 @@
 name: tests
 
+# On main, deploy.yml calls this and only publishes if it passes, so there is no push trigger here:
+# it would run everything twice.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
-      - run: bun install
+      - run: bun install --frozen-lockfile
 
       # Runs the bun-native suites (proxy helpers + the proxy/S3 normalization
       # regression). These existed but CI only ever ran Playwright, which
@@ -21,5 +26,16 @@ jobs:
       # *.spec.js files and fail on them.
       - run: bun test tests/*.test.js script/*.test.js
 
-      - run: bunx playwright install --with-deps chromium webkit
-      - run: bunx playwright test
+  e2e:
+    name: e2e (${{ matrix.navegador }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # a failure in one browser must not hide the other's result
+      matrix:
+        navegador: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps ${{ matrix.navegador }}
+      - run: bunx playwright test --project=${{ matrix.navegador }}

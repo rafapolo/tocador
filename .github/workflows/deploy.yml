@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '17 3 * * *'   # rebuilds album pages + sitemaps even when only the archive repos push
   workflow_dispatch:
+    inputs:
+      pular_testes:
+        description: 'Publicar sem rodar os testes (emergência, ex.: CDN fora derruba o cdn.spec.js)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +22,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The daily run is gated too: main may hold a commit whose own run failed, and the cron would publish it.
+  tests:
+    if: ${{ !inputs.pular_testes }}
+    uses: ./.github/workflows/test.yml
+
   deploy:
+    needs: tests
+    # Skipped tests (pular_testes) still deploy; failed or cancelled ones never do.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && inputs.pular_testes)) }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
