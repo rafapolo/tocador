@@ -4,15 +4,47 @@
 // (e.g. a flaky fetch, or a stale service-worker cache serving an old shell
 // that doesn't reference it) — both are loaded `defer`, so order alone isn't
 // enough if one of the two never arrives.
-function ensureDecodeAcervo() {
-  if (typeof decodeAcervo === 'function') return Promise.resolve();
+function carregarScript(nome) {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = `${APP_ROOT}js/acervo-format.js`;
+    s.src = `${APP_ROOT}js/${nome}`;
     s.onload = resolve;
-    s.onerror = () => reject(new Error('failed to load js/acervo-format.js'));
+    s.onerror = () => reject(new Error(`failed to load js/${nome}`));
     document.head.appendChild(s);
   });
+}
+function ensureDecodeAcervo() {
+  return typeof decodeAcervo === 'function' ? Promise.resolve() : carregarScript('acervo-format.js');
+}
+
+// The same hazard for every other script: a page cached before a deploy (GitHub Pages sends max-age=600, and a phone
+// restores a tab from an even older copy) lacks the tag of a script added since, while its ui.js?v=<old> already
+// answers with the new code. On 2026-12-22 falha-audio.js was split out of ui.js, and such a page died in the init
+// with "ligarFalhasDeAudio is not defined": the grid showed and no play button worked. So the init asks for whatever
+// didn't arrive before using it. Each script here with one global it defines; tests/toca.spec.js checks that every
+// script in index.html is listed, and plays a track with each tag missing.
+const SCRIPTS_DO_PLAYER = [
+  ['acervo-format.js', () => typeof decodeAcervo],
+  ['util.js', () => typeof escapeHtml],
+  ['faixas-indisponiveis.js', () => typeof faixaIndisponivel],
+  ['som-abas.js', () => typeof anunciarSom],
+  ['atlas-data.js', () => typeof decodeArtistas],
+  ['virtual-lists.js', () => typeof VirtualGrid],
+  ['falha-audio.js', () => typeof ligarFalhasDeAudio],
+  ['url-meta.js', () => typeof getAlbumFromUrl],
+  ['browse.js', () => typeof updateLibraryStats],
+  ['acervo-features.js', () => typeof decodeFeatures],
+  ['explorar.js', () => typeof explorarReset],
+  ['album-view.js', () => typeof renderAlbumHeader],
+  ['playback.js', () => typeof playTrack],
+  ['player-visor.js', () => typeof prepararCorsVisor],
+];
+async function garantirScripts() {
+  for (const [nome, tipo] of SCRIPTS_DO_PLAYER) {
+    if (tipo() !== 'undefined') continue;
+    // One that can't be fetched either is only fatal if the player really needs it, and then its own error says so.
+    await carregarScript(nome).catch(err => console.warn('[tocador]', err.message));
+  }
 }
 
 // State
@@ -621,7 +653,7 @@ function openAlbum(album) {
     const audio = document.getElementById('audio');
     if (audio.paused) {
       // An album whose every file is broken primes nothing: the player keeps what it had.
-      const primed = album.tracks.find(trackPlayable) ?? album.tracks.find(t => !t.indisponivel);
+      const primed = primeiraTocavel(album);
       if (primed) {
         currentTrack = primed;
         updateNowPlaying();
@@ -637,24 +669,50 @@ function openAlbum(album) {
   window.history.pushState({ album: album.path, t: primedNum }, '', generateAlbumUrl(album, primedNum));
 }
 
+// The track ▶ starts an album with, or undefined when every file is broken. Never tracks[0]: playTrack() refuses a
+// known-broken file without a word, and the button looked dead.
+const primeiraTocavel = album => album?.tracks.find(trackPlayable) ?? album?.tracks.find(t => !t.indisponivel);
+
+// Would a tap on ▶ mean "play"? `paused` alone lies: it stays false after a load that failed, and the first tap then
+// "paused" the silence.
+const mudo = () => audio.paused || !!audio.error;
+
+// ▶ on what the player shows. A bare play() is only right when the <audio> holds that very track, healthy: after a
+// load that failed while the track was only primed (a phone losing signal) play() rejects at once and nothing else
+// happens, and after going back in the history the <audio> still holds another album's track.
+function tocarAtual() {
+  if (!currentTrack) return;
+  if (audio.error || audio.src !== `${BASE_URL}/${currentTrack.file}`) { retomarFaixa(currentTrack); return; }
+  safePlay(audio);
+  _btnPlay?.classList.add('playing');
+}
+
 // The ▶ over a grid cover: the album that's already playing toggles pause/play; any other
 // album opens (as a plain click would) and starts its first playable track.
 function playAlbumFromCard(album, item) {
   const audio = document.getElementById('audio');
   if (selectedAlbum === album && currentTrack && album.tracks.includes(currentTrack)) {
     // playTrack, not a bare play(): opening the album only primed track 1, unmarked in the list and the drawer
-    if (audio.paused) playTrack(currentTrack); else audio.pause();
+    if (mudo()) playTrack(currentTrack); else audio.pause();
     return;
   }
   document.querySelector('#albums-list .album-item.active')?.classList.remove('active');
   item.classList.add('active');
   openAlbum(album);
-  const first = album.tracks.find(trackPlayable) ?? album.tracks.find(t => !t.indisponivel);
+  const first = primeiraTocavel(album);
   if (first) playTrack(first);
   else showToast('Nenhuma faixa deste álbum está disponível');
 }
 
 document.addEventListener('DOMContentLoaded', async function () {
+  // Before anything that can fail or play: ?play=1 on an album page calls playTrack() while the page is still being
+  // set up, and with `audio` null that threw and left every play button dead (#683, since 2026-11-23).
+  audio = document.getElementById('audio');
+  audioReserva = Object.assign(document.createElement('audio'), { preload: 'auto' });
+  audioReserva.dataset.reserva = '';
+  audio.after(audioReserva);
+  if (SCRIPTS_DO_PLAYER.some(([, tipo]) => tipo() === 'undefined')) await garantirScripts();
+
   const albumsList = document.querySelector('#albums-list');
 
   // Delegated click: album grid
@@ -702,7 +760,8 @@ document.addEventListener('DOMContentLoaded', async function () {
     const restoredTrackNum = e.state?.t ?? getTrackNumFromUrl();
     if (restoredTrackNum) {
       const t = album.tracks.find(t => t.num === restoredTrackNum);
-      if (t) { currentTrack = t; updateNowPlaying(); }
+      // Only with nothing playing: going back is browsing, and the player bar must keep naming what is heard.
+      if (t && audio.paused) { currentTrack = t; updateNowPlaying(); }
     }
     renderTrackList();
     renderMobileDrawer(album);
@@ -807,6 +866,17 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     }
   }
 
+  // navigator.onLine is true on any wifi, working or not. A network error (TypeError) on a published file is ours to
+  // file only if this browser still reaches the site itself; otherwise it is the listener's connection (#674, #682).
+  async function relatarSeForNosso(err, relatar) {
+    if (!navigator.onLine) return;
+    if (err instanceof TypeError) {
+      const alcanca = await fetch(`${APP_ROOT}manifest.json`, { method: 'HEAD', cache: 'no-store' }).then(r => r.ok, () => false);
+      if (!alcanca) return;
+    }
+    relatar();
+  }
+
   // config.json only matters on the mirrors (hominiscanidae pins homi, uqt its own dataUrl), but waiting for it cost a
   // round trip before the catalog on every first visit. So the catalog and the genre index the page will most likely
   // need are asked for right away, and only refetched (the early request aborted) if config.json names other ones.
@@ -825,7 +895,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     return url ? ler(url) : null;
   };
   const lerCatalogo = (url, signal) => decompressGzUrlComRetry(url, signal);
-  const lerGeneros = (url, signal) => decompressGzUrl(url, signal).then(t => JSON.parse(t));
+  const lerGeneros = (url, signal) => decompressGzUrlComRetry(url, signal).then(t => JSON.parse(t));
   // Asked for first, awaited last: the catalog stays the last trackedFetch(), the "last fetch" an error report quotes.
   const cfgPronta = trackedFetch(`${APP_ROOT}config.json`).then(r => r.ok ? r.json() : {});
   cfgPronta.catch(() => {});
@@ -855,7 +925,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
 
   const lerIndiceGeneros = () => usar(generosAdiantados, genresUrl, lerGeneros).catch(err => {
     // Without it the Gêneros tab disappears for everyone: worth an issue.
-    if (navigator.onLine) window.reportar?.('features', `índice de gêneros não carregou: ${resolveAcervoKey(dataUrl, acervoParam) ?? genresUrl}`, `${genresUrl}\n\n${descreverErro(err)}`);
+    relatarSeForNosso(err, () => window.reportar?.('features', `índice de gêneros não carregou: ${resolveAcervoKey(dataUrl, acervoParam) ?? genresUrl}`, `${genresUrl}\n\n${descreverErro(err)}`));
     return null;
   });
 
@@ -867,7 +937,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
       console.warn('[tocador] catalog fetch failed:', dataUrl, err);
       // Only our own acervos: a dead third-party ?acervo= URL isn't ours to file.
       const k = resolveAcervoKey(dataUrl, acervoParam);
-      if (k && navigator.onLine) window.reportar?.('catalogo', `catálogo não carregou: ${k}`, `${dataUrl}\n\n${descreverErro(err)}`);
+      if (k) relatarSeForNosso(err, () => window.reportar?.('catalogo', `catálogo não carregou: ${k}`, `${dataUrl}\n\n${descreverErro(err)}`));
       catalogFailed = true;
       return null;
     }),
@@ -883,8 +953,15 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
     const a = document.createElement('a');
     a.href = `${APP_ROOT}?acervo=${DEFAULT_ACERVO}`;
     a.textContent = `Abrir ${KNOWN_ACERVOS[DEFAULT_ACERVO].label}`;
-    p.append(a);
+    const denovo = document.createElement('button');
+    denovo.type = 'button';
+    denovo.className = 'catalog-retry';
+    denovo.textContent = 'Tentar de novo';
+    denovo.addEventListener('click', () => location.reload());
+    p.append(denovo, ' ', a);
     albumsList.replaceChildren(p);
+    // a phone back from a dead zone gets its music without having to ask
+    window.addEventListener('online', () => location.reload(), { once: true });
     return;
   }
   const generosTarde = genresUrl && !generoCedo ? lerIndiceGeneros() : null;
@@ -1039,7 +1116,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
         if (getPlayFromUrl()) safePlay(audio);
       }
     } else if (getPlayFromUrl() && albumToSelect.tracks.length > 0) {
-      playTrack(albumToSelect.tracks[0]);
+      playTrack(primeiraTocavel(albumToSelect));
     }
     renderTrackList();
     renderMobileDrawer(albumToSelect);
@@ -1076,11 +1153,6 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
   playerCover?.addEventListener('click', mostrarAlbumTocando);
   // No celular o toque no título já abre o overlay do que está tocando (.now-playing-compact).
   document.getElementById('player-title')?.addEventListener('click', () => { if (!isMobile()) mostrarAlbumTocando(); });
-
-  audio = document.getElementById('audio');
-  audioReserva = Object.assign(document.createElement('audio'), { preload: 'auto' });
-  audioReserva.dataset.reserva = '';
-  audio.after(audioReserva);
 
   const overlayBtnPlay = document.getElementById('overlay-btn-play');
   const setLoading = on => {
@@ -1200,24 +1272,22 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
   }
 
   _btnPlay?.addEventListener('click', function () {
-    if (audio.paused) {
+    if (mudo()) {
       if (!currentTrack) {
-        if (selectedAlbum?.tracks.length > 0) {
-          playTrack(selectedAlbum.tracks[0]);
-        } else if (filteredAlbums.length > 0) {
-          selectedAlbum = filteredAlbums[0];
+        if (!primeiraTocavel(selectedAlbum) && filteredAlbums.length > 0) {
+          selectedAlbum = filteredAlbums.find(primeiraTocavel) ?? filteredAlbums[0];
           virtualGrid.refresh();
           renderAlbumHeader();
           renderTrackList();
-          playTrack(selectedAlbum.tracks[0]);
         }
-      } else {
-        safePlay(audio);
-        (_btnPlay ??= document.getElementById('btn-play'))?.classList.add('playing');
-      }
+        const first = primeiraTocavel(selectedAlbum);
+        if (first) playTrack(first);
+        else showToast('Nenhuma faixa deste álbum está disponível');
+      } else tocarAtual();
     } else {
-      if (selectedAlbum && currentTrack && !selectedAlbum.tracks.includes(currentTrack)) {
-        playTrack(selectedAlbum.tracks[0]);
+      const first = primeiraTocavel(selectedAlbum);
+      if (first && currentTrack && !selectedAlbum.tracks.includes(currentTrack)) {
+        playTrack(first);
       } else {
         audio.pause();
       }
@@ -1240,7 +1310,7 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
 
   // Media Session action handlers
   if ('mediaSession' in navigator) {
-    navigator.mediaSession.setActionHandler('play', () => safePlay(audio));
+    navigator.mediaSession.setActionHandler('play', tocarAtual);
     navigator.mediaSession.setActionHandler('pause', () => audio.pause());
     navigator.mediaSession.setActionHandler('previoustrack', playPrevious);
     navigator.mediaSession.setActionHandler('nexttrack', playNext);

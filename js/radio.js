@@ -284,6 +284,9 @@ function prev() { if (hist.length) { const p = hist.pop(); playTrack(p.album, p.
 function startPlay() {
   if (!curTrack) return;
   tapOverlay.classList.remove('visible');
+  // Nothing loaded (a failed track waiting for its retry) or a failed load: play() alone would be refused in silence.
+  // Asked before `paused`, which stays false after a load that failed: the tap then "paused" the silence.
+  if (!curSrc || audio.error) { curSrc = ''; playTrack(curAlbum, curTrack); return; }
   audio.paused ? audio.play().catch(() => {}) : audio.pause();
 }
 btnPlay.addEventListener('click', e => { e.currentTarget.blur(); startPlay(); });
