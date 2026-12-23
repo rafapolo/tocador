@@ -53,6 +53,10 @@
   The result goes to the grid as `activeAlbumSet`, a sixth mutually exclusive facet (the grid side of the filter) in `resetFacets()` (picking an artist/search clears it via `explorarReset()`; a decade refines it).
   The features are fetched from `APP_ROOT/data/` with a `tocador.cc` fallback (mirrors don't copy `data/`); without them the panel says so.
   `data/resumo-acervo.json` (built by `script/build-resumo-acervo.py`) only feeds the header totals. Tests: `tests/explorar.spec.js` (`tests/fixtures/build-features-mistas.js` makes the mixed-tracks fixture; needs `serviceWorkers: 'block'` for `page.route` to apply)
+- **Does it play?** `tests/toca.spec.js` takes every path to a ▶ on an iPhone and an Android and passes only if `currentTime` advances on the track the bar names; a new way to start sound gets a test there.
+  Asserting `src`, a button class or `_playRequested` is not enough: the player went out mute on 2026-11-23 (`?play=1`, #683) and 2026-12-22 (stale HTML) with all of those green.
+  `audio`/`audioReserva` are set at the very start of the init, before anything can call `playTrack()`.
+  ▶ on the current track goes through `tocarAtual()` (reloads when the `<audio>` failed or holds another track), and an album starts at `primeiraTocavel()`, never `tracks[0]` (`playTrack()` refuses a known-broken file in silence)
 - **Background playback**: `safePlay()` (`js/playback.js`) retries on `visibilitychange` when a hidden page's `play()` was refused (iOS with the screen locked), then asks for a tap. Tests: `tests/retomar.spec.js`
 - **Cold S3 reads**: Hetzner's S3 holds ~5% of first reads of a cold object for 3-27 s, both buckets (probed 2026-11-23, #669);
   later reads are fast, and parallel or repeated reads of a stalled object all wait together. So the next track is touched before it is needed:

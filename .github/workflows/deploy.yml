@@ -139,3 +139,34 @@ jobs:
           path: .
       - uses: actions/deploy-pages@v5
         id: deployment
+
+  # The suite plays fixtures from a local server; this plays real music on the site just published: minified, versioned,
+  # from Pages, through the CDN, as an iPhone and as an Android. It can't stop a deploy that already happened, so a
+  # failure goes to the owner's Telegram right away.
+  toca:
+    name: toca em produção (${{ matrix.navegador }})
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        navegador: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps ${{ matrix.navegador }}
+      - run: bunx playwright test --config=playwright.producao.config.js --project=${{ matrix.navegador }}
+        env:
+          VERSAO: ${{ github.sha }}
+      - name: Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT: ${{ secrets.TELEGRAM_BOT }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          [ -n "$TELEGRAM_BOT" ] && [ -n "$TELEGRAM_CHAT_ID" ] || exit 0
+          curl -s -o /dev/null --max-time 15 "https://api.telegram.org/bot${TELEGRAM_BOT}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "text=🔴 <b>O tocador publicado não tocou</b> (${{ matrix.navegador }}, ${GITHUB_SHA::8}). <a href=\"https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\">Ver o teste</a>" || true

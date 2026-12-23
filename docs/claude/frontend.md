@@ -13,8 +13,10 @@ By area: [player.md](player.md), [atlas.md](atlas.md), [atlas-som.md](atlas-som.
   Code that catches an error and degrades (catalog, genres index, features rejected by the fingerprint, `atlas-artistas`, the atlas payload/catalogs/WebGL/music features, the 3D boot, a track that won't play, 3 failures in a row pausing playback) calls `reportar()` so it becomes a GitHub issue via `POST /report-error`.
   Categories (`js`, `catalogo`, `features`, `reproducao`, `atlas`) become labels in `proxy.js` (`REPORT_CATEGORIAS`).
   Titles must stay stable (no ids or timestamps): the proxy comments on the open issue with the same title. At most 3 reports per category per page load;
-  silent for automation (`navigator.webdriver`, headless/bot UAs), so tests mask both (`tests/reporter.spec.js`).
-  `reproducao` reports carry an `**Audio src:**` line that the proxy HEADs, and it drops the report when the file is fine or isn't on cdn.tocador.cc.
+  silent for automation (`navigator.webdriver`, headless/bot UAs, an iPhone UA on a non-WebKit engine), so tests mask both (`tests/reporter.spec.js`), and for errors thrown by browser extensions.
+  A catalog or genre index that fails on a network error is reported only if the site itself still answers (`relatarSeForNosso()` in `ui.js`).
+  It also swaps a `localStorage`/`sessionStorage` that throws (private window, blocked cookies) for an in-memory one, before any other script runs.
+  `reproducao` reports carry an `**Audio src:**` line that the proxy HEADs, and it drops the report when the file is fine, isn't on cdn.tocador.cc, or the answer is a 5xx/429/timeout (`veredictoDaFaixa()` in `lib/relato.js`).
   Server side, `script/check-data-integrity.js` (daily, `.github/workflows/data-integrity.yml`) checks features/genres/atlas against the published catalogs and opens or updates a `[dados]` issue (label `dados`)
 - **js/radio.js**, **js/3d.js**, **assets/radio.css**, **assets/3d.css** — the code and styles of `radio.html` / `3d.html`, kept out of the HTML so the service worker can cache them
 - **js/acervo-format.js** — `decodeAcervo()`: accepts the v1 or v2 payload, always returns the v1 shape. Loaded before `ui.js`, and also by `radio.html` / `3d.html` / `atlas.html`. Also `gunzipText(responseOrBytes)`, the only `.json.gz` decompressor in the app (player, Pegada, radio, 3D, atlas): without `DecompressionStream` (iOS < 16.4, Firefox < 113) it loads **js/fflate-gunzip.js** (fflate's `gunzipSync` only, MIT, ~5 KB, rebuild recipe in its header) once from next to itself; bytes that aren't gzip pass through as text. Never call `DecompressionStream` directly. Tests: `tests/compat.spec.js`. Browser-compat notes: `tasks/done/compat-navegadores-2026-11-02.md`; open items (real devices, `/metrics` reading) in `tasks/plans/compat-aparelhos.md`
@@ -33,6 +35,8 @@ covers it. Prefer `textContent` where no markup is needed.
 **Adding a script or stylesheet.** `index.html`, `sw.js` (`SHELL`/`EXTRAS`) and the deploy minify step
 (`deploy.yml`) all list files. The uqt/hominiscanidae Pages workflows copy `tocador/js/*.js` and
 `tocador/assets/*` by glob, so new files there need no workflow change.
+
+A script added to `index.html` also goes in `SCRIPTS_DO_PLAYER` (`js/ui.js`): a page cached before the deploy lacks its tag, and `garantirScripts()` fetches it (`tests/toca.spec.js` fails if it is missing there, in `sw.js` or in the minify step, and plays a track with each tag removed).
 
 **tocador.cc deploy extras** (`deploy.yml`): JS/CSS are minified in place with esbuild, and `sw.js`'s
 `CACHE` literal is rewritten to the commit SHA so each deploy installs a fresh worker and purges old

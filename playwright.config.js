@@ -10,7 +10,7 @@ module.exports = defineConfig({
   // Playwright owns *.spec.js; *.test.js belongs to `bun test` (see the
   // test:unit script). Ignoring the whole pattern rather than naming one file,
   // which is how tests/proxy-s3-normalization.test.js broke this run.
-  testIgnore: ['**/*.test.js'],
+  testIgnore: ['**/*.test.js', '**/producao/**'],
   timeout: 20000,
   use: {
     baseURL: `http://localhost:${PORT}`,
@@ -42,7 +42,7 @@ module.exports = defineConfig({
       // live CDN (the "Version/27.2 ref=http://localhost" hotlink refusals in /metrics, ~70 per
       // run). A dead proxy for everything but localhost makes those fail here instead.
       use: { browserName: 'webkit', proxy: { server: 'http://127.0.0.1:9', bypass: 'localhost,127.0.0.1' } },
-      testIgnore: ['**/*.test.js', '**/cdn.spec.js', '**/radio.spec.js'],
+      testIgnore: ['**/*.test.js', '**/cdn.spec.js', '**/radio.spec.js', '**/producao/**'],
     },
   ],
   reporter: [['list']],

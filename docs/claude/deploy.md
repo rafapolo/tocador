@@ -6,6 +6,8 @@
 first (unit, e2e chromium and e2e webkit in parallel jobs) and publishes only if all pass, the daily run
 included. `cdn.spec.js` hits the live CDN, so an outage there blocks the site too; to publish anyway:
 `gh workflow run deploy.yml -f pular_testes=true`.
+After publishing, the `toca` job plays real music on tocador.cc as an iPhone and an Android (`tests/producao/`, by hand:
+`npx playwright test --config=playwright.producao.config.js`); a failure turns the run red and goes to Telegram.
 
 **Proxy**:
 
