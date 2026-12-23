@@ -11,11 +11,15 @@ module.exports = defineConfig({
   // test:unit script). Ignoring the whole pattern rather than naming one file,
   // which is how tests/proxy-s3-normalization.test.js broke this run.
   testIgnore: ['**/*.test.js', '**/producao/**'],
-  timeout: 20000,
+  // The CI runner stalls for seconds at a time (WebKit most of all): on 2026-12-23 a click that waited over 5 s for the
+  // grid to settle failed one test in 500 and held the daily deploy, on a commit that had passed 20 minutes before. So
+  // CI gets more room and one retry; a real regression fails both times. tests/toca.spec.js opts out of the retry.
+  timeout: process.env.CI ? 45000 : 20000,
+  retries: process.env.CI ? 1 : 0,
   use: {
     baseURL: `http://localhost:${PORT}`,
-    actionTimeout: 5000,
-    navigationTimeout: 10000,
+    actionTimeout: process.env.CI ? 15000 : 5000,
+    navigationTimeout: process.env.CI ? 20000 : 10000,
     // page.route() can't see what a service worker fetches: once sw.js controls the page (any
     // reload), catalogs came from the real GitHub instead of the fixtures. sw.spec.js opts back in.
     serviceWorkers: 'block',

@@ -17,6 +17,8 @@ const scriptsDaPagina = [...indexHtml.matchAll(/<script src="js\/([\w.-]+)"/g)].
 // defaultBrowserType não pode mudar num test.use(): quem escolhe o motor é o projeto (chromium, webkit).
 const { defaultBrowserType: _, ...celular } = devices['iPhone 14'];
 const { defaultBrowserType: __, ...android } = devices['Pixel 7'];
+// Sem segunda chance, nem no CI: um ▶ que só toca às vezes é defeito.
+test.describe.configure({ retries: 0 });
 test.use({ ...celular, userAgent: undefined, serviceWorkers: 'block' });
 test.beforeEach(async ({ page, browserName }) => {
   if (browserName === 'chromium') await page.setViewportSize(android.viewport);
