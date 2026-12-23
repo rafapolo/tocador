@@ -9,6 +9,23 @@
 //
 // O objetivo é registrar o evento para pensar no conserto depois, não corrigir nada aqui.
 (function () {
+  // Private windows, blocked cookies and a full quota make localStorage/sessionStorage throw, on setItem or on the very
+  // access, and one unguarded write left the player with no albums at all. This file is the first script of every page,
+  // so a store that fails here is swapped for one that lasts as long as the page.
+  for (const nome of ['localStorage', 'sessionStorage']) {
+    try {
+      window[nome].setItem('tocador-teste', '1');
+      window[nome].removeItem('tocador-teste');
+    } catch {
+      const m = new Map();
+      const loja = {
+        getItem: k => m.get(String(k)) ?? null, setItem: (k, v) => { m.set(String(k), String(v)); },
+        removeItem: k => { m.delete(String(k)); }, clear: () => m.clear(), key: i => [...m.keys()][i] ?? null, get length() { return m.size; },
+      };
+      try { Object.defineProperty(window, nome, { configurable: true, value: loja }); } catch { /* keeps throwing */ }
+    }
+  }
+
   const REPORT_URL = 'https://cdn.tocador.cc/report-error';
   const PAGINA = document.currentScript?.dataset.pagina || 'tocador';
   const ua = navigator.userAgent;
@@ -16,7 +33,10 @@
   // flooded /radio with spoofed UAs like "Chrome/56.0.4817.1447" (#546-#568). navigator.webdriver
   // catches automation frameworks, whose headless engines lack a real media backend.
   const FAKE_CHROME = /Chrome\/\d+\.\d+\.\d+\.\d{4,}/.test(ua);
-  const IS_BOT = navigator.webdriver || FAKE_CHROME ||
+  // A UA that says iPhone on an engine that isn't WebKit: #674 had navigator.connection (Chromium only) and a 1920×1080
+  // screen, #682 Firefox's own "NetworkError when attempting to fetch resource". No such phone exists.
+  const FAKE_IPHONE = /iPhone|iPad/.test(ua) && ('connection' in navigator || !!window.CSS?.supports?.('-moz-appearance', 'none'));
+  const IS_BOT = navigator.webdriver || FAKE_CHROME || FAKE_IPHONE ||
     /bot|crawl|spider|headless|googleother|google-extended|read-aloud|inspectiontool|apis-google/i.test(ua);
   // Teto por categoria e por carregamento de página: uma sessão que percorre o catálogo inteiro
   // (#578-637: 60 issues, 43 de uma sessão em 66 min) não abre uma issue por faixa.
@@ -61,6 +81,13 @@
     try { return `${typeof err}: ${JSON.stringify(err)}`; } catch { return String(err); }
   }
 
+  // Thrown by a browser extension with none of our code on the stack (MetaMask's inpage.js, #673). With a frame of ours
+  // it stays: some extensions wrap fetch(), and then the error may well be the app's.
+  const deExtensao = err => {
+    const pilha = String(err?.stack || '');
+    return /\b(chrome|moz|safari(-web)?)-extension:/i.test(pilha) && !pilha.includes(location.origin + '/');
+  };
+
   window.addEventListener('error', e => {
     // Recurso que não carregou (<script>, <img>, <link>): chega aqui só com captura, ignorado.
     if (!(e instanceof ErrorEvent)) return;
@@ -76,6 +103,7 @@
     // filename/lineno — that's third-party code (analytics, extensions), not ours.
     if (msg === 'Script error.' && !e.filename) return;
     if (e.filename && /umami|^(chrome|moz|safari(-web)?)-extension:/i.test(e.filename)) return;
+    if (deExtensao(e.error)) return;
     const arquivo = e.filename ? e.filename.replace(/^https?:\/\/[^/]+\//, '').replace(/\?.*/, '') : '';
     const loc = arquivo ? ` @ ${arquivo}:${e.lineno}` : '';
     reportar('js', `JS error: ${msg}${loc}`, e.error?.stack || msg);
@@ -84,6 +112,7 @@
   window.addEventListener('unhandledrejection', e => {
     const reason = e.reason;
     if (reason?.name === 'NotAllowedError' || reason?.name === 'AbortError') { e.preventDefault(); return; }
+    if (deExtensao(reason)) return;
     const msg = reason?.message || (reason instanceof Response ? `HTTP ${reason.status}` : String(reason));
     if (/failed to fetch|network error|load failed|networkerror/i.test(msg)) { e.preventDefault(); return; }
     // #640 chegou como "Unhandled rejection: 404", sem dizer de onde: a pilha sintética e a

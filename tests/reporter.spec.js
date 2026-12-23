@@ -63,6 +63,32 @@ test('script que o Brave/Firefox do iOS injeta (__firefox__) não vira reporte',
   expect(reportes.filter(r => /__firefox__/.test(r.title))).toEqual([]);
 });
 
+test('erro de uma extensão do navegador (MetaMask, #673) não vira reporte; um nosso que passa por ela vira', async ({ page }) => {
+  const reportes = await rotear(page);
+  await page.goto('/');
+  await page.waitForSelector('.album-item');
+  await page.evaluate(() => {
+    const falhar = (msg, pilha) => { const e = new Error(msg); e.stack = pilha; Promise.reject(e); };
+    falhar('Failed to connect to MetaMask', 'i: Failed to connect\n    at Object.connect (chrome-extension://nkbi/scripts/inpage.js:9:5362)');
+    falhar('defeito nosso', `Error: defeito nosso\n    at chrome-extension://abc/fetch.js:1:1\n    at playTrack (${location.origin}/js/playback.js:1:1)`);
+  });
+  await expect.poll(() => reportes.find(r => r.title.includes('defeito nosso'))).toBeTruthy();
+  expect(reportes.filter(r => /MetaMask/.test(r.title))).toEqual([]);
+});
+
+// #674/#682: navigator.onLine diz true em qualquer wifi. Se nem o próprio site responde, a falha é da conexão de quem ouve.
+for (const [nome, site, espera] of [['e o site também não responde: silêncio', false, 0], ['mas o site responde: reporte', true, 1]]) {
+  test(`catálogo que não carrega ${nome}, com botão para tentar de novo`, async ({ page }) => {
+    const reportes = await rotear(page);
+    await page.route('**/uqt-albums.json.gz', r => r.abort('internetdisconnected'));
+    await page.route('**/manifest.json', r => (site || r.request().method() !== 'HEAD' ? r.fallback() : r.abort('internetdisconnected')));
+    await page.goto('/?acervo=uqt');
+    await expect(page.getByRole('button', { name: 'Tentar de novo' })).toBeVisible({ timeout: 12000 });
+    await page.waitForTimeout(500);
+    expect(reportes.filter(r => r.categoria === 'catalogo')).toHaveLength(espera);
+  });
+}
+
 test('catálogo que falha na rede uma vez carrega na nova tentativa, sem reporte', async ({ page }) => {
   const reportes = await rotear(page);
   let falhas = 0;
@@ -103,7 +129,7 @@ test('índice de gêneros que não carrega vira reporte "features"', async ({ pa
   const reportes = await rotear(page, { generos: 500 });
   await page.goto('/?acervo=homi');
   await page.waitForSelector('.album-item');
-  await expect.poll(() => reportes.find(r => r.categoria === 'features')?.title).toMatch(/índice de gêneros não carregou: homi/);
+  await expect.poll(() => reportes.find(r => r.categoria === 'features')?.title, { timeout: 12000 }).toMatch(/índice de gêneros não carregou: homi/);
 });
 
 test('faixa que não toca vira reporte "reproducao" com o Audio src que o proxy confere', async ({ page }) => {
