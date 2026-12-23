@@ -410,12 +410,15 @@ test.describe('phone grid and search', () => {
     await gotoWithFixture(page);
     const c = card(page, 'Construção');
     // capa e botão medidos no mesmo instante: o grid virtual pode reposicionar o card entre duas medições
-    const m = await c.evaluate(card => {
+    // (e, no redesenho de 50 ms depois do primeiro layout, trocar o card entre achá-lo e medi-lo: estilo '' e caixa 0)
+    let m;
+    await expect.poll(async () => (m = await c.evaluate(card => {
+      if (!card.isConnected) return null;
       const capa = card.querySelector('.album-cover-thumb').getBoundingClientRect();
       const el = card.querySelector('.card-play'), r = el.getBoundingClientRect(), cs = getComputedStyle(el);
       return { capa: { x: capa.x, y: capa.y, width: capa.width, height: capa.height },
                cx: r.x + r.width / 2, cy: r.y + r.height / 2, ji: cs.justifyItems, ai: cs.alignItems };
-    });
+    }))).toBeTruthy();
     const { capa } = m;
     expect(m.ji).toMatch(/center/);   // grid de um item: com place-items center o ::before fica no meio da caixa
     expect(m.ai).toMatch(/center/);

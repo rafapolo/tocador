@@ -95,8 +95,9 @@ bun script/build-micro-covers.js --acervo homi --dry-run   # ≈ one per new alb
 bun script/build-micro-covers.js --acervo homi
 ```
 
-Then `node script/build-slugs-antigos.js` (an album renamed by the merge keeps its old address as a redirect; commit `data/album-slugs-antigos.json`). Then the audio analysis (unavailable since 2026-11-18: `analyze-tracks.py` and the feature-integrity
-scripts were on a branch purged that day, so new tracks get no features, genre or `/atlas` point), `build-genre-index.js`,
+Then `node script/build-slugs-antigos.js` (an album renamed by the merge keeps its old address as a redirect; commit `data/album-slugs-antigos.json`). Then the audio analysis: `analyze-tracks.py` left the repository on 2026-11-18 and survives only in this clone, `git show 3a551a1:script/analyze-tracks.py`
+(branch `worktree-agent-a6690861ecb0bdf08`; don't delete it without saving the script). Run a copy with `--acervo homi --dir ~/homi-staging/unzips --out <repo>/data/features/homi.jsonl`,
+then again with `--compact` instead of `--dir` (452 tracks in 3 min on 2026-12-23, same numbers as the old runs). Without it new tracks get no features, genre or `/atlas` point (#672). Then `build-genre-index.js`,
 and `bun script/build-features-web.js --acervo homi --out data` — the merged catalog changes the
 features fingerprint, so without this the Pegada panel rejects `homi-features.json.gz`.
 Then refresh the `/atlas` map: `uv run -q --with umap-learn --with scikit-learn --with scipy --with numpy python script/build-atlas-coords.py` (UMAP, ~5 min, not incremental, the map is redrawn),

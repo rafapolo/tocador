@@ -265,7 +265,8 @@ test.describe('rádio', () => {
     await page.waitForTimeout(2000);
     await expect.poll(() => page.evaluate(() => !!curTrack && !curSrc)).toBe(true);
     semSinal = false;
-    await page.locator('#btn-play').tap();
+    // onde o autoplay é recusado (o WebKit do CI, um iPhone de verdade), a página inteira é o "Clique para ouvir"
+    await page.locator(await page.locator('#tap-overlay.visible').count() ? '#tap-overlay' : '#btn-play').tap();
     await andou(page);
   });
 });
