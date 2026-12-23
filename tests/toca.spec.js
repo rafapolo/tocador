@@ -206,6 +206,19 @@ test.describe('o que dá errado no meio do caminho', () => {
     expect(await page.evaluate(() => currentTrack === selectedAlbum.tracks[1])).toBe(true);
   });
 
+  test('?play=1 num álbum em que nenhum arquivo presta não derruba o player: os outros tocam', async ({ page }) => {
+    await page.route('**/js/faixas-indisponiveis.js', async r => {
+      const js = fs.readFileSync(path.join(RAIZ, 'js', 'faixas-indisponiveis.js'), 'utf8');
+      await r.fulfill({ contentType: 'text/javascript', body: `${js}
+        { const antes = faixaIndisponivel; faixaIndisponivel = (b, p, f) => /Construção/.test(p.normalize('NFC')) || antes(b, p, f); }` });
+    });
+    await abrirPaginaDeAlbum(page, '?play=1');
+    expect(await page.evaluate(() => selectedAlbum.tracks.every(t => t.indisponivel))).toBe(true);
+    await fecharGaveta(page);
+    await page.locator('.album-item .card-play').nth(2).tap();
+    await esperaTocar(page);
+  });
+
   for (const modo of ['setItem recusa', 'o próprio acesso recusa']) {
     test(`armazenamento bloqueado (navegação privada, ${modo}) não impede de tocar`, async ({ page }) => {
       await page.route(u => u.pathname === '/', async r => {

@@ -87,7 +87,7 @@ function esvaziarReserva() {
 }
 
 function playTrack(track) {
-  if (track?.indisponivel) return;   // a known-broken file (js/faixas-indisponiveis.js) never plays
+  if (!track || track.indisponivel) return;   // a known-broken file (js/faixas-indisponiveis.js) never plays; an album of them has none
   currentTrack = track;
   if (savedQueue) savedQueueActive();   // a track from outside the queue ends it now, not at the next track change
   updateNowPlaying();
