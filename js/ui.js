@@ -871,7 +871,8 @@ async function handleCatalogDecodeError(err, container, reportCatalogo) {
   async function relatarSeForNosso(err, relatar) {
     if (!navigator.onLine) return;
     if (err instanceof TypeError) {
-      const alcanca = await fetch(`${APP_ROOT}manifest.json`, { method: 'HEAD', cache: 'no-store' }).then(r => r.ok, () => false);
+      // any answer counts, a 404 too: the mirrors don't publish manifest.json
+      const alcanca = await fetch(`${APP_ROOT}manifest.json`, { method: 'HEAD', cache: 'no-store' }).then(() => true, () => false);
       if (!alcanca) return;
     }
     relatar();

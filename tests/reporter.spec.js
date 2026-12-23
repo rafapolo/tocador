@@ -77,11 +77,11 @@ test('erro de uma extensão do navegador (MetaMask, #673) não vira reporte; um 
 });
 
 // #674/#682: navigator.onLine diz true em qualquer wifi. Se nem o próprio site responde, a falha é da conexão de quem ouve.
-for (const [nome, site, espera] of [['e o site também não responde: silêncio', false, 0], ['mas o site responde: reporte', true, 1]]) {
+for (const [nome, site, espera] of [['e o site também não responde: silêncio', null, 0], ['mas o site responde: reporte', 200, 1], ['num espelho sem manifest.json (404): reporte', 404, 1]]) {
   test(`catálogo que não carrega ${nome}, com botão para tentar de novo`, async ({ page }) => {
     const reportes = await rotear(page);
     await page.route('**/uqt-albums.json.gz', r => r.abort('internetdisconnected'));
-    await page.route('**/manifest.json', r => (site || r.request().method() !== 'HEAD' ? r.fallback() : r.abort('internetdisconnected')));
+    await page.route('**/manifest.json', r => (r.request().method() !== 'HEAD' ? r.fallback() : site ? r.fulfill({ status: site }) : r.abort('internetdisconnected')));
     await page.goto('/?acervo=uqt');
     await expect(page.getByRole('button', { name: 'Tentar de novo' })).toBeVisible({ timeout: 12000 });
     await page.waitForTimeout(500);

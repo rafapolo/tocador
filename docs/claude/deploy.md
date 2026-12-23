@@ -8,6 +8,8 @@ included. `cdn.spec.js` hits the live CDN, so an outage there blocks the site to
 `gh workflow run deploy.yml -f pular_testes=true`.
 After publishing, the `toca` job plays real music on tocador.cc as an iPhone and an Android (`tests/producao/`, by hand:
 `npx playwright test --config=playwright.producao.config.js`); a failure turns the run red and goes to Telegram.
+It also plays the two mirrors (`espelhos.spec.js`). They publish the player their `tocador` submodule points at, so a player fix reaches them only after bumping it in
+`../uqt` and `../hominiscanidae` (`git -C tocador checkout <sha>`, commit, push).
 
 **Proxy**:
 
