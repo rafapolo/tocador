@@ -4,6 +4,7 @@ import { sigV4Encode, s3GetSigned, keyCandidates, isSafeKey, bucketFor, BUCKET, 
 import { MAP_HARD_CAP, deviceCounts, rawIpCounts, incDevice, decDevice, incRawIp, decRawIp, heartbeatTokenBuckets, HEARTBEAT_BUCKET_CAP, HEARTBEAT_BUCKET_REFILL,
   BUCKET_CAP, BUCKET_REFILL, deviceTokenBuckets, RAW_BUCKET_CAP, RAW_BUCKET_REFILL, rawIpTokenBuckets, RAW_CONCURRENCY_CAP,
   REPORT_BUCKET_CAP, REPORT_BUCKET_REFILL, reportTokenBuckets, takeFrom, deviceKey } from './lib/limits.js';
+import { veredictoDaFaixa } from './lib/relato.js';
 import { state, RADIO_ID_RE, radioListeners, todayListenerIds, ensureToday, markOk, mark4xx, mark5xx,
   UPSTREAM_FAIL_THRESHOLD, markUpstreamOk, markUpstreamFail, metricsJSON, markPlay, markRefused } from './lib/metrics.js';
 import { realIp, refererAllowed, blockedBot, goodBotRegex } from './lib/access.js';
@@ -335,27 +336,17 @@ _server = Bun.serve({
         if (!src || !/^https:\/\/cdn\.tocador\.cc\//.test(src)) {
           return new Response('OK (not our audio)', { status: 200, headers: corsBase });
         }
+        let resposta = null;
         try {
           // 9 s: longer than the proxy's own worst case (two S3 header waits of S3_HEADERS_TIMEOUT_MS, then a
           // 504), shorter than Bun.serve's 10 s idleTimeout on this request's own socket.
           const check = await fetch(src, { method: 'HEAD', headers: { Referer: 'https://tocador.cc/' }, signal: AbortSignal.timeout(9000) });
-          const ct = check.headers.get('content-type') || '';
-          const len = Number(check.headers.get('content-length') || 0);
-          if (check.ok && ct.startsWith('audio/') && len > 10_000) {
-            console.log(`[report-error] skipped, file verified playable: ${src}`);
-            return new Response('OK (file verified playable)', { status: 200, headers: corsBase });
-          }
-          // 504 is our own answer to S3 sending no headers in time ([s3-lento], today.s3Slow): Hetzner's storage
-          // queues the first read of a cold object for 3-27 s, in both buckets, ~5% of reads (probed 2026-11-23),
-          // and the file plays fine a moment later. Already counted in /metrics; an issue per stall is noise
-          // (#646-#669 were all closed as "S3 slow, file fine").
-          if (check.status === 504) {
-            console.log(`[report-error] skipped, S3 slow: ${src}`);
-            return new Response('OK (S3 slow, not filed)', { status: 200, headers: corsBase });
-          }
-        } catch (err) {
-          // HEAD failed/timed out — corroborates rather than contradicts the
-          // report, so fall through and file it.
+          resposta = { status: check.status, type: check.headers.get('content-type'), length: Number(check.headers.get('content-length') || 0) };
+        } catch { /* no answer: veredictoDaFaixa(null) */ }
+        const veredicto = veredictoDaFaixa(resposta);
+        if (veredicto !== 'defeito') {
+          console.log(`[report-error] skipped, ${veredicto} (${resposta?.status ?? 'no answer'}): ${src}`);
+          return new Response(`OK (${veredicto}, not filed)`, { status: 200, headers: corsBase });
         }
       }
       try {
